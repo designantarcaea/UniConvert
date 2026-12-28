@@ -1,7 +1,9 @@
 """界面能调用的全部功能。每个方法返回 {ok, data} 或 {ok: False, error}。"""
 from __future__ import annotations
 
+import base64
 import functools
+import io
 import os
 import re
 import subprocess
@@ -11,7 +13,7 @@ import webbrowser
 from pathlib import Path
 
 from . import VERSION, formats, i18n, native, settings, shell, tools, update
-from .engines import ConvertError
+from .engines import ConvertError, color
 from .jobs import Manager, friendly
 from .preview import Previews
 from .watch import Watcher
@@ -78,7 +80,7 @@ class Api:
     @public
     def boot(self):
         return {"settings": settings.load(), "lang": self._lang, "sessions": self._jobs.snapshot(), "tools": tools.info(),
-                "office": native.names(),
+                "office": native.names(), "effects": color.EFFECTS,
                 "groups": formats.GROUPS, "watchTargets": sorted({t for ts in formats.TARGETS.values() for t in ts}),
                 "targets": {e: formats.targets_for(e) for e in formats.CATEGORY},
                 "categoryNames": formats.CATEGORY_NAMES, "version": VERSION, "tw": i18n.table()}
@@ -218,6 +220,20 @@ class Api:
     @public
     def video_close(self, pid):
         self._previews.close(pid)
+
+    @public
+    def image_preview(self, path):
+        """图片的小图，用来预览颜色效果。界面不能直接显示 HEIC、TIFF 等格式，所以统一在这里生成。"""
+        from .engines import images
+        ext = formats.ext_of(path)
+        if formats.category(ext) != "image":
+            raise ConvertError("请选择图片。")
+        im = images.ImageOps.exif_transpose(images.open_image(Path(path), ext, 900 if ext == "svg" else None))
+        im.thumbnail((900, 560))
+        im = images.to_srgb(im)
+        out = io.BytesIO()
+        (im if im.mode in ("RGB", "RGBA", "L", "LA") else im.convert("RGBA")).save(out, "PNG")
+        return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
 
     @public
     def load_subtitles(self, path):

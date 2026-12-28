@@ -61,6 +61,15 @@ class Jobs(Case):
         self.m.add_paths(s2["id"], [str(self.dir / "a.png")])
         self.assertEqual(s2["items"][0]["target"], "webp", "应记住上次的格式")
 
+    def test_changing_format_keeps_edits(self):
+        s = self.m.create()
+        self.m.add_paths(s["id"], [str(self.file("a.mov", "x"))])
+        it = s["items"][0]
+        edits = {"crop": [0, 0, 0.5, 1], "subs": {"cues": [[0, 1, "字"]]}, "music": {"path": "x.mp3"}, "tone": {"effect": "invert"}, "start": "0:01"}
+        self.m.edit([it["id"]], "mp4", {**edits, "quality": "high"})
+        self.m.edit([it["id"]], "mkv", None)
+        self.assertEqual(it["opts"], edits, "画质随格式重置，编辑内容必须保留")
+
     def test_output_folder(self):
         out = self.dir / "结果"
         settings.save({"output_mode": "folder", "output_dir": str(out)})

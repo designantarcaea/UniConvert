@@ -22,9 +22,9 @@ ACTIVE = ("queued", "running", "need_tool")
 OPTION_KEYS = {
     "quality", "max_side", "target_mb", "background", "strip_metadata", "start", "end", "height", "fps", "mute",
     "audio_kbps", "sample_rate", "mono", "dpi", "pages", "ocr", "ocr_language", "mode", "every",
-    "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music",
+    "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone",
 }
-CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs"}
+CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "tone"}
 
 
 def new_id() -> str:
@@ -165,7 +165,8 @@ class Manager:
                     if target not in formats.targets_for(formats.ext_of(it["src"])):
                         continue
                     if target != it["target"]:
-                        it["opts"] = {}
+                        # 画质等参数随格式而变，要重置；裁切、字幕、颜色这些编辑内容必须留下
+                        it["opts"] = {k: v for k, v in it["opts"].items() if k in CLIP_KEYS or k == "music"}
                         it.pop("skip_native", None)
                     it["target"] = target
                     remembered = settings.load()["last_target"]

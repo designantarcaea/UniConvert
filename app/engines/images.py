@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageOps, ImageSequence
+from PIL import Image, ImageCms, ImageOps, ImageSequence
 import pillow_heif
 
-from . import ConvertError, Ctx
+from . import ConvertError, Ctx, color
 
 pillow_heif.register_heif_opener()
 Image.MAX_IMAGE_PIXELS = 400_000_000  # 防止恶意图片耗尽内存
@@ -52,6 +52,19 @@ def flatten(im: Image.Image, color="#ffffff") -> Image.Image:
     return im if im.mode in ("RGB", "L") else im.convert("RGB")
 
 
+def to_srgb(im: Image.Image) -> Image.Image:
+    """手机照片常用广色域（如 Display P3）。调颜色前先换成 sRGB，预览和导出才会一致。"""
+    icc = im.info.get("icc_profile")
+    if not icc or im.mode not in ("RGB", "RGBA"):
+        return im
+    try:
+        out = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode=im.mode)
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return im  # 色彩描述损坏时按原样处理
+    out.info = {k: v for k, v in im.info.items() if k != "icc_profile"}
+    return out
+
+
 def _resize(im: Image.Image, ctx: Ctx) -> Image.Image:
     limit = ctx.num("max_side", 1, 30000)
     if limit and max(im.size) > limit:
@@ -61,7 +74,7 @@ def _resize(im: Image.Image, ctx: Ctx) -> Image.Image:
 
 
 def _prepare(im: Image.Image, ctx: Ctx, target: str) -> Image.Image:
-    im = _resize(im, ctx)
+    im = color.apply_image(_resize(im, ctx), ctx.opts.get("tone"))
     if target in NO_ALPHA:
         return flatten(im, ctx.opts.get("background") or "#ffffff")
     if target in ("webp", "avif", "heic", "ico", "icns", "tga", "jp2") and im.mode not in ("RGB", "RGBA", "L"):
@@ -117,6 +130,11 @@ def convert(ctx: Ctx) -> list:
             extra["exif"] = exif.tobytes()
         except (ValueError, TypeError, KeyError, OSError):
             pass
+
+    if color.matrix(ctx.opts.get("tone")):
+        im = to_srgb(im)
+        if "icc_profile" not in im.info:
+            extra.pop("icc_profile", None)
 
     if target in ("ico", "icns"):
         im = _prepare(im, ctx, target).convert("RGBA")

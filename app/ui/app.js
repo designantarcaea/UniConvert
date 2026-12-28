@@ -364,6 +364,7 @@ function fieldsFor(it) {
   const height = sel("height", "画面高度", [["", "保持原样"], ...[2160, 1440, 1080, 720, 480, 360, 240].map(n => [n, n + "p"])], "只会缩小，不会放大");
   const fps = sel("fps", "帧率", [["", "保持原样"], ...[60, 30, 25, 24, 15, 10].map(n => [n, n + " fps"])]);
   const mb = (hint = "填写后会自动调整画质") => ["target_mb", "目标大小（MB）", hint, "number", 0.01];
+  if (c === "image" && t !== "txt") f.push(["tone", "颜色效果", "", "tone"]); // 放在最前面，打开就能看到
   if (c === "image" && !["mp4", "webm", "txt"].includes(t)) {
     if (["jpg", "webp", "avif", "heic"].includes(t)) f.push(["quality", "图片质量", "数字越大越清晰，文件也越大", "range", [1, 100, 88]], mb());
     if (raster.includes(t)) f.push(["max_side", "最长边（像素）", "超过时等比缩小", "number", 1]);
@@ -393,6 +394,11 @@ function optionsDialog(it) {
   const rows = fieldsFor(it).map(([key, label, hint, type, extra]) => {
     const v = it.opts[key];
     let el, extraEl = null;
+    if (type === "tone") {
+      const state = { tone: { ...v } }, box = imageTone(it.src, state);
+      inputs[key] = [state, type];
+      return box;
+    }
     if (type === "select") el = choice(extra, v ?? "", () => {}, label);
     else if (type === "check") el = h("input", { type: "checkbox", class: "switch", checked: !!v, "aria-label": T(label) });
     else if (type === "color") el = h("input", { type: "color", value: v || "#ffffff", "aria-label": T(label) });
@@ -408,7 +414,8 @@ function optionsDialog(it) {
   const read = () => {
     const o = {};
     for (const [k, [el, type]] of Object.entries(inputs)) {
-      if (type === "check") { if (el.checked) o[k] = true; }
+      if (type === "tone") { const t = toneOption(el.tone); if (t) o[k] = t; }
+      else if (type === "check") { if (el.checked) o[k] = true; }
       else if (type === "range") { if (el.value !== el.dataset.default) o[k] = +el.value; }
       else if (type === "color") { if (el.value !== "#ffffff") o[k] = el.value; }
       else if (el.value.trim() !== "") o[k] = /^\d+(\.\d+)?$/.test(el.value.trim()) && k !== "pages" ? +el.value : el.value.trim();
@@ -416,11 +423,13 @@ function optionsDialog(it) {
     return o;
   };
   const peers = ready(current()).filter(i => i.id !== it.id && i.kind === "convert" && i.category === it.category && i.target === it.target);
-  const apply = ids => quiet(call("edit", ids, null, read()).then(() => d.close()));
+  // 这个窗口里没有的设置（例如视频的裁切、字幕）要原样保留
+  const others = i => Object.fromEntries(Object.entries(i.opts).filter(([k]) => !(k in inputs)));
+  const set = (items, values) => quiet(Promise.all(items.map(i => call("edit", [i.id], null, { ...others(i), ...values }))).then(() => d.close()));
   const d = dialog(`调整参数：${T(B.categoryNames[it.category])} → ${it.target.toUpperCase()}`, rows, [
-    btn("恢复默认", () => quiet(call("edit", [it.id], null, {}).then(() => d.close()))), h("span", { class: "grow" }),
-    peers.length > 0 && btn(`应用到同类 ${peers.length + 1} 个文件`, () => apply([it.id, ...peers.map(i => i.id)])),
-    btn("应用", () => apply([it.id]), "pri")]);
+    btn("恢复默认", () => set([it], {})), h("span", { class: "grow" }),
+    peers.length > 0 && btn(`应用到同类 ${peers.length + 1} 个文件`, () => set([it, ...peers], read())),
+    btn("应用", () => set([it], read()), "pri")]);
 }
 
 async function pdfDialog(preset) {

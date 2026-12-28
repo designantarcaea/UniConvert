@@ -1,7 +1,7 @@
 "use strict";
 /* 视频编辑器：预览 + 时间条，以及合并多个视频。依赖 app.js 里的工具函数。 */
 
-const EDIT_KEYS = ["start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music"];
+const EDIT_KEYS = ["start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone"];
 const editors = new Map(); // 预览编号 → 处理预览事件的函数
 const isVideo = path => { const t = B.targets[extOf(path)] || []; return t.includes("mp4") && t.includes("mp3"); };
 const isSubtitle = path => (B.targets[extOf(path)] || []).some(t => t === "srt" || t === "vtt");
@@ -58,6 +58,66 @@ function editItem(it, target) {
       if (go) await startItems([it.id]);
     },
   })));
+}
+
+// ---------- 颜色效果：公式与导出时一致（见 engines/color.py），效果的数值由后端提供 ----------
+const TONES = [["", "原色"], ["invert", "反色"], ["gray", "黑白"], ["negative", "黑白反色"], ["sepia", "复古"], ["warm", "暖色"], ["cool", "冷色"], ["faded", "褪色"]];
+const TONE_SLIDERS = [["brightness", "亮度"], ["contrast", "对比度"], ["saturation", "饱和度"]];
+function toneMatrix(t) {
+  const L = [0.2126, 0.7152, 0.0722], then = (p, q) => q.map(row => [0, 1, 2, 3].map(c => row[0] * p[0][c] + row[1] * p[1][c] + row[2] * p[2][c] + (c === 3 ? row[3] : 0)));
+  const keep = 1 + (t.saturation || 0) / 100, scale = 1 + (t.contrast || 0) / 100, shift = (1 - scale) / 2 + (t.brightness || 0) / 200;
+  const m = B.effects[t.effect] || [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]];
+  return then(then(m, L.map((_, r) => [...L.map((v, k) => (1 - keep) * v + (k === r ? keep : 0)), 0])), L.map((_, r) => [...L.map((_, k) => (k === r ? scale : 0)), shift]));
+}
+const toneOption = t => {
+  const o = Object.fromEntries(Object.entries(t || {}).filter(([, v]) => v));
+  return Object.keys(o).length ? o : null;
+};
+/** 返回可以直接用在 style.filter 上的值。同一个 id 再次调用会更新已有的滤镜。 */
+function toneFilter(id, tone) {
+  if (!toneOption(tone)) return "";
+  const ns = "http://www.w3.org/2000/svg";
+  let m = document.querySelector(`#${id} feColorMatrix`);
+  if (!m) {
+    const svg = document.createElementNS(ns, "svg"), f = document.createElementNS(ns, "filter");
+    svg.setAttribute("class", "tone-defs"); svg.setAttribute("aria-hidden", "true");
+    f.id = id; f.setAttribute("color-interpolation-filters", "sRGB");
+    for (const [k, v] of [["x", "0"], ["y", "0"], ["width", "100%"], ["height", "100%"]]) f.setAttribute(k, v);
+    m = document.createElementNS(ns, "feColorMatrix"); m.setAttribute("type", "matrix");
+    f.append(m); svg.append(f); document.body.append(svg);
+  }
+  m.setAttribute("values", toneMatrix(tone).map(([r, g, b, o]) => `${r} ${g} ${b} 0 ${o}`).join(" ") + " 0 0 0 1 0");
+  return `url(#${id})`;
+}
+/** 效果按钮和三个滑块。state.tone 是当前设置；thumb 是按钮上的小图。 */
+function toneControls(state, thumb, changed) {
+  const t = state.tone;
+  const grid = h("div", { class: "tone-grid", role: "group", "aria-label": T("颜色效果") });
+  const draw = () => fill(grid, TONES.map(([key, name]) => h("button", { "aria-pressed": String((t.effect || "") === key), onclick: () => { t.effect = key; draw(); changed(); } },
+    h("img", { src: thumb(), alt: "", style: `filter:${toneFilter(`tone-${key || "none"}`, { effect: key }) || "none"}` }), T(name))));
+  const reset = [];
+  const sliders = TONE_SLIDERS.map(([key, name]) => {
+    const text = h("span", { class: "num", style: "width:2.6em;text-align:right" }), el = h("input", { type: "range", min: -100, max: 100, step: 5, "aria-label": T(name) });
+    const show = () => { el.value = t[key] || 0; text.textContent = `${t[key] > 0 ? "+" : ""}${t[key] || 0}`; };
+    el.addEventListener("input", () => { t[key] = +el.value; show(); changed(); });
+    el.addEventListener("dblclick", () => { t[key] = 0; show(); changed(); });
+    reset.push(show); show();
+    return h("div", { class: "ed-tool tone-slide" }, h("span", { class: "mute" }, T(name)), h("div", { class: "ed-ctl" }, el, text));
+  });
+  draw();
+  return { parts: [grid, sliders], refresh: () => { draw(); reset.forEach(f => f()); } };
+}
+/** 图片「调整参数」窗口里的颜色部分，带预览。 */
+function imageTone(path, state) {
+  const view = h("img", { alt: "" }), box = h("div", { class: "tone-image" }, h("div", { class: "tone-view" }, view));
+  const paint = () => { view.style.filter = toneFilter("tone-image", state.tone); };
+  quiet(call("image_preview", path).then(src => {
+    view.src = src;
+    const c = toneControls(state, () => src, paint);
+    box.append(h("div", { class: "ed-panel" }, c.parts[0], h("div", { class: "tone-row" }, c.parts[1])));
+    paint();
+  }));
+  return box;
 }
 
 // ---------- 字幕排版：与导出时的计算一致（见 media.py 的 burn_filter） ----------
@@ -119,7 +179,7 @@ async function openEditor({ path, edit, target, targets, done }) {
   const E = {
     start: clamp(seconds(edit.start) ?? 0, 0, D - GAP), end: clamp(seconds(edit.end) ?? D, GAP, D), rotate: edit.rotate || 0,
     fh: !!edit.flip_h, fv: !!edit.flip_v, crop: edit.crop ? [...edit.crop] : null, ratio: edit.crop ? "free" : "",
-    speed: edit.speed || 1, volume: edit.mute ? 0 : edit.volume || 100, music: edit.music ? { ...edit.music } : null,
+    speed: edit.speed || 1, volume: edit.mute ? 0 : edit.volume || 100, music: edit.music ? { ...edit.music } : null, tone: { ...edit.tone },
     cues: (edit.subs?.cues || []).map(([a, b, t]) => ({ a, b, t })), size: edit.subs?.size || "m", place: edit.subs?.place || "bottom", color: edit.subs?.color || "white",
   };
   let at = E.start, playing = false, video = null, closed = false;
@@ -143,7 +203,10 @@ async function openEditor({ path, edit, target, targets, done }) {
   function layout() {
     const [w, ht] = shown(), k = Math.max(0.01, Math.min((stage.clientWidth - 24) / w, (stage.clientHeight - 24) / ht)) // 留边，边缘的拖动点才抓得住;
     frame.style.width = `${w * k}px`; frame.style.height = `${ht * k}px`;
+    const filter = toneFilter("tone-video", E.tone);
+    for (const t of thumbs) t.style.filter = filter;
     for (const el of [still, video]) if (el) {
+      el.style.filter = filter;
       el.style.width = `${info.width * k}px`; el.style.height = `${info.height * k}px`;
       el.style.transform = `translate(-50%,-50%) scale(${E.fh ? -1 : 1},${E.fv ? -1 : 1}) rotate(${E.rotate}deg)`;
     }
@@ -245,7 +308,7 @@ async function openEditor({ path, edit, target, targets, done }) {
   const left = h("div", { class: "ed-dim" }), right = h("div", { class: "ed-dim r" }), range = h("div", { class: "ed-range" });
   const hs = h("button", { class: "ed-h", "aria-label": T("开始位置"), role: "slider" }), he = h("button", { class: "ed-h r", "aria-label": T("结束位置"), role: "slider" });
   const head = h("div", { class: "ed-head" });
-  const track = h("div", { class: "ed-track" }, h("div", { class: "ed-strip" }, thumbs), left, right, range, hs, he, head);
+  const strip = h("div", { class: "ed-strip" }, thumbs), track = h("div", { class: "ed-track" }, strip, left, right, range, hs, he, head);
   const startIn = h("input", { type: "text", "aria-label": T("开始时间") }), endIn = h("input", { type: "text", "aria-label": T("结束时间") });
   const now = h("span", { class: "num mute" });
   function drawHead() { head.style.left = `${at / D * 100}%`; now.textContent = `${clock(at)} / ${clock(D)}`; drawWords(); }
@@ -413,17 +476,20 @@ async function openEditor({ path, edit, target, targets, done }) {
   const subEmpty = h("p", { class: "note" });
   const songBox = h("div", { class: "ed-panel" });
   const drawSong = light => { if (light !== true) { fill(songBox, musicControls(E, drawSong)); loadSong(); if (playing) play(false); } else syncSong(); };
+  let sample = "";
+  const colors = toneControls(E, () => sample, layout);
   const panels = {
     look: h("div", { class: "ed-panel" }, tool("方向", iconBtn("ccw", "向左转 90°", () => rotate(false)), iconBtn("cw", "向右转 90°", () => rotate(true)),
       iconBtn("fliph", "左右翻转", () => flip("fh")), iconBtn("flipv", "上下翻转", () => flip("fv"))),
     tool("裁切画面", ratioSel), tool("速度", speedSel), tool("音量", vol, volText)),
+    tone: h("div", { class: "ed-panel" }, colors.parts),
     subs: h("div", { class: "ed-panel" }, h("div", { class: "ed-ctl" }, btn("添加", addCue, "", "plus"), btn("导入", () => quiet(importCues()))),
       h("div", { class: "ed-ctl" }, pick3(SUB.sizes, "size", "字幕大小"), pick3(SUB.places, "place", "字幕位置"), pick3(SUB.colors, "color", "字幕颜色")), subEmpty, cueList),
     ...(targets ? { music: songBox } : {}),
   };
   const tabs = h("div", { class: "seg ed-tabs" }), panelBox = h("div", { class: "ed-body" });
   function show(key) {
-    fill(tabs, [["look", "画面"], ["subs", "字幕"], ["music", "配乐"]].filter(([k]) => panels[k]).map(([k, t]) => h("button", { "aria-pressed": String(k === key), onclick: () => show(k) }, T(t))));
+    fill(tabs, [["look", "画面"], ["tone", "颜色"], ["subs", "字幕"], ["music", "配乐"]].filter(([k]) => panels[k]).map(([k, t]) => h("button", { "aria-pressed": String(k === key), onclick: () => show(k) }, T(t))));
     panelBox.replaceChildren(panels[key]);
   }
   function collect() {
@@ -433,12 +499,14 @@ async function openEditor({ path, edit, target, targets, done }) {
       flip_h: E.fh || null, flip_v: E.fv || null, crop: E.crop && (cw < w - 1 || ch < ht - 1) ? [part(x, w), part(y, ht), part(cw, w), part(ch, ht)] : null,
       speed: E.speed !== 1 ? E.speed : null, mute: info.sound && E.volume === 0 ? true : null, volume: info.sound && E.volume && E.volume !== 100 ? E.volume : null,
       subs: E.cues.some(c => c.t.trim()) ? { size: E.size, place: E.place, color: E.color, cues: E.cues.filter(c => c.t.trim()).map(c => [+c.a.toFixed(3), +c.b.toFixed(3), c.t.trim(), wrapped(c)]) } : null,
-      music: musicOption(E.music),
+      music: musicOption(E.music), tone: toneOption(E.tone),
     };
   }
   const finish = go => quiet(Promise.resolve(done(collect(), target, go)).then(() => { d.guard = null; d.close(); }));
   function reset() {
     Object.assign(E, { start: 0, end: D, rotate: 0, fh: false, fv: false, crop: null, ratio: "", speed: 1, volume: 100, music: null, cues: [] });
+    for (const k of Object.keys(E.tone)) delete E.tone[k]; // 滑块和按钮还引用着这个对象
+    colors.refresh();
     ratioSel.value = ""; speedSel.value = 1; vol.value = 100; volText.textContent = "100%";
     sound(); drawRange(); drawLane(); drawCues(); drawSong(); seek(0);
   }
@@ -467,7 +535,7 @@ async function openEditor({ path, edit, target, targets, done }) {
   const watch = new ResizeObserver(layout);
   watch.observe(stage);
   editors.set(info.id, e => {
-    if (e.kind === "strip") thumbs[e.index].src = e.data;
+    if (e.kind === "strip") { thumbs[e.index].src = e.data; if (!sample || e.index === COUNT >> 1) { sample = e.data; colors.refresh(); } }
     else if (e.error) note.textContent = T("无法播放预览，但仍可以编辑和导出。");
     else if (e.url) useVideo(e.url);
     else if (!video) note.textContent = T(`正在准备预览 ${Math.round(e.progress * 100)}%，可以先编辑`);

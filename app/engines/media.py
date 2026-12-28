@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import tools
-from . import ConvertError, Ctx
+from . import ConvertError, Ctx, color
 
 X264 = ["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p"]
 AUDIO_CODEC = {
@@ -17,7 +17,7 @@ LOSSLESS_AUDIO = {"wav", "flac", "aiff"}
 CRF = {"high": 18, "medium": 23, "small": 28}
 VP9 = {"high": 24, "medium": 32, "small": 38}
 MPEG_Q = {"high": 2, "medium": 4, "small": 8}
-EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music")
+EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone")
 H264_FAMILY = {"mp4", "m4v", "mov", "mkv", "flv", "ts"}
 
 
@@ -68,6 +68,7 @@ def convert(ctx: Ctx) -> list:
     clip, span = trim(o, info["duration"])
     clip += ["-i", ctx.src]
     edits = edit_filters(o, info)
+    edits.video += color.video_filters(ctx.work, "tone.cube", o.get("tone"), info["video"])
     span /= edits.speed
 
     if t in AUDIO_CODEC:
@@ -253,6 +254,7 @@ def merge(ctx: Ctx, sources: list) -> list:
             raise ConvertError(f"第 {n + 1} 个文件里没有画面，或已损坏。")
         clip, span = trim(o, info["duration"])
         e = edit_filters(o, info)
+        e.video += color.video_filters(ctx.work, f"tone{n}.cube", o.get("tone"), info["video"])
         subs = burn_filter(ctx, o, e.size, f"subs{n}.ass")
         e.timing = subs + e.timing if subs else e.timing
         parts.append((info, o, [*clip, "-i", src], span / e.speed, e))
