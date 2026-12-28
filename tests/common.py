@@ -14,10 +14,8 @@ class Case(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="uc-", ignore_cleanup_errors=True)
         self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)  # 最先登记，所以最后执行，在各测试自己的收尾之后
         self.n = 0
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def file(self, name, content):
         p = self.dir / name

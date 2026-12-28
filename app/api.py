@@ -12,6 +12,7 @@ from pathlib import Path
 from . import VERSION, formats, i18n, native, settings, shell, tools, update
 from .engines import ConvertError
 from .jobs import Manager, friendly
+from .preview import Previews
 from .watch import Watcher
 
 EDITABLE = {"layout": {"desktop", "list"}, "theme": {"system", "light", "dark"},
@@ -67,6 +68,7 @@ class Api:
         self._watch = Watcher(self._jobs)
         self._dialogs = dialogs
         self._update = update.Updater(self._emit)
+        self._previews = Previews(self._emit)
         self._lang = i18n.resolve(settings.load()["language"])
 
     # ---------- 启动 ----------
@@ -108,8 +110,8 @@ class Api:
         return {"session": sid, "start": go, "skipped": r["skipped"]}
 
     @public
-    def pick_files(self, pdf_only=False):
-        return self._dialogs.files(pdf_only)
+    def pick_files(self, kind=""):
+        return self._dialogs.files(kind)
 
     @public
     def pick_folder(self):
@@ -193,6 +195,31 @@ class Api:
     def cancel_install(self, name):
         self._jobs.cancel_install(name)
 
+    # ---------- 视频编辑 ----------
+    @public
+    def video_open(self, path):
+        return self._previews.open(path)
+
+    @public
+    def video_frame(self, pid, at):
+        return self._previews.frame(pid, at)
+
+    @public
+    def video_strip(self, pid, count):
+        self._previews.strip(pid, count)
+
+    @public
+    def video_proxy(self, pid):
+        self._previews.proxy(pid)
+
+    @public
+    def video_close(self, pid):
+        self._previews.close(pid)
+
+    @public
+    def video_merge(self, sid, clips, target, opts, name=""):
+        return self._jobs.video_merge(sid, clips, target, opts, name)
+
     # ---------- 更新 ----------
     @public
     def check_update(self):
@@ -263,4 +290,5 @@ class Api:
         self._update.stop.set()
         self._update.cancel.set()
         self._watch.stop.set()
+        self._previews.shutdown()
         self._jobs.shutdown()

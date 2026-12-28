@@ -22,7 +22,7 @@ es.onopen=()=>setTimeout(()=>window.dispatchEvent(new Event('pywebviewready')),5
 class FakeDialogs:
     files_next, folder_next = [], None
 
-    def files(self, pdf_only=False):
+    def files(self, kind=""):
         return self.files_next
 
     def folder(self):

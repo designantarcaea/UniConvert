@@ -22,7 +22,9 @@ ACTIVE = ("queued", "running", "need_tool")
 OPTION_KEYS = {
     "quality", "max_side", "target_mb", "background", "strip_metadata", "start", "end", "height", "fps", "mute",
     "audio_kbps", "sample_rate", "mono", "dpi", "pages", "ocr", "ocr_language", "mode", "every",
+    "rotate", "flip_h", "flip_v", "crop", "speed", "volume",
 }
+CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume"}
 
 
 def new_id() -> str:
@@ -204,7 +206,7 @@ class Manager:
     @staticmethod
     def _needs(it: dict) -> list[str]:
         return tools.CATALOG and (formats.tools_needed(formats.ext_of(it["src"]), it["target"])
-                                  if it["kind"] == "convert" else [])
+                                  if it["kind"] == "convert" else ["ffmpeg"] if it["kind"] == "vmerge" else [])
 
     def _missing(self, it: dict) -> list[str]:
         """还缺哪些工具。装了 Office 或 WPS 时先不要求 LibreOffice，它们失败了再提示。"""
@@ -254,6 +256,28 @@ class Manager:
             self._touch(s)
             self.emit("items", {"id": sid, "items": [dict(i) for i in s["items"]]})
         self.start([i["id"] for i in made])
+
+    def video_merge(self, sid: str, clips: list[dict], target: str, opts: dict, name: str = "") -> str:
+        """合并视频。clips 是 [{path, edit}]，按顺序。返回任务编号。"""
+        paths = [str(c.get("path", "")) for c in clips]
+        if len(paths) < 2:
+            raise ConvertError("请至少选择两个视频。")
+        if target not in formats.VIDEO_OUT or target == "gif":
+            raise ConvertError("不支持这种格式。")
+        for p in paths:
+            if formats.category(formats.ext_of(p)) != "video" or not Path(p).is_file():
+                raise ConvertError(f"不能用于这个文件：{Path(p).name}")
+        edits = [{k: v for k, v in (c.get("edit") or {}).items() if k in CLIP_KEYS and v not in (None, "", False)} for c in clips]
+        keep = {k: v for k, v in opts.items() if k in ("canvas", "quality", "target_mb") and v not in (None, "")}
+        with self.lock:
+            s = self.session(sid)
+            it = self._item(paths[0], target, {**keep, "clips": edits}, "video", "vmerge", paths)
+            it["name"] = name.strip() or f"{formats.stem_of(paths[0])}_" + i18n.ui("合并")
+            s["items"].append(it)
+            self._touch(s)
+            self.emit("items", {"id": sid, "items": [dict(i) for i in s["items"]]})
+        self.start([it["id"]])
+        return it["id"]
 
     # ---------- 辅助工具 ----------
     def install_tools(self, wanted: list[str]) -> None:
@@ -350,7 +374,7 @@ class Manager:
                     last[0] = time.time()
                     self._set(sid, it, progress=round(p, 4))
 
-            stem = it["name"] if it["kind"] == "merge" else formats.stem_of(src)
+            stem = it["name"] if it["kind"] in ("merge", "vmerge") else formats.stem_of(src)
             ctx = Ctx(src, formats.ext_of(src), it["target"], work, _safe_name(stem), dict(it["opts"]), progress, cancel)
             if it.get("skip_native"):
                 ctx.opts["skip_native"] = True
@@ -382,6 +406,9 @@ class Manager:
     def _engine(it: dict, ctx: Ctx) -> list[Path]:
         if it["kind"] == "convert":
             return convert.run_engine(ctx)
+        if it["kind"] == "vmerge":
+            from .engines import media
+            return media.merge(ctx, [Path(p) for p in it["sources"]])
         from .engines import ocr, pdfs
         if it["kind"] == "merge":
             return pdfs.merge(ctx, [Path(p) for p in it["sources"]])

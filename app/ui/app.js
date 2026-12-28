@@ -1,7 +1,7 @@
 "use strict";
 /* 界面只负责显示；状态以 Python 端为准，通过 window.__events 推送过来。 */
 
-const S = { ready: false, settings: {}, lang: "zh-CN", sessions: [], active: null, tools: [], installing: {}, menu: false, update: null };
+const S = { ready: false, settings: {}, lang: "zh-CN", sessions: [], active: null, tools: [], installing: {}, menu: false, update: null, afterTool: {} };
 let B = {}; // boot 数据
 
 // ---------- 繁简转换 ----------
@@ -45,6 +45,9 @@ const ICONS = {
   pdf: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6", eye: "M4 6h6l2 2h8v11H4zM12 11v5M9.5 13.5L12 16l2.5-2.5", trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
   folder: "M4 6h6l2 2h8v11H4z", desk: "M4 5h16v14H4zM10 5v14", rows: "M4 6h16M4 12h16M4 18h16", drop: "M12 4v11M7 10l5 5 5-5M5 20h14",
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2", again: "M5 12a7 7 0 107-7H7M10 2L7 5l3 3", arrowu: "M12 18V6M7 11l5-5 5 5",
+  cut: "M8.2 8.2L20 19M8.2 15.8L20 5M6 9a2.6 2.6 0 100-5.2A2.6 2.6 0 006 9zM6 20.2A2.6 2.6 0 106 15a2.6 2.6 0 000 5.2z", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4",
+  play: "M8 5.5v13l10.5-6.5z", pause: "M8.5 6v12M15.5 6v12", cw: "M19 12a7 7 0 11-2.1-5L19 9M19 4.5V9h-4.5", ccw: "M5 12a7 7 0 102.1-5L5 9M5 4.5V9h4.5",
+  fliph: "M12 3.5v17M9 7L3.5 17H9zM15 7l5.5 10H15z", flipv: "M3.5 12h17M7 9l10-5.5V9zM7 15l10 5.5V15z",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
@@ -139,7 +142,7 @@ function commonFormat(items) {
   const same = items.every(i => i.target === items[0].target) ? items[0].target : "";
   return formatSelect(common, common.includes(same) ? same : "", t => t && quiet(call("edit", items.map(i => i.id), t, null)), "全部转为…");
 }
-const KIND = { convert: "转换", merge: "合并", split: "拆分", ocr: "文字识别" };
+const KIND = { convert: "转换", merge: "合并", split: "拆分", ocr: "文字识别", vmerge: "合并视频" };
 
 // ---------- 任务的文字说明 ----------
 function outcome(it) {
@@ -209,8 +212,9 @@ function updateCard() {
 
 // ---------- 桌面布局 ----------
 function step(it) {
-  const name = it.kind === "merge" ? T(`${it.sources.length} 个文件`) : it.name;
-  const tail = it.kind === "convert" ? it.target : it.kind === "merge" ? it.name + ".pdf" : it.kind === "ocr" ? "txt" : "pdf";
+  const joined = it.kind === "merge" || it.kind === "vmerge";
+  const name = joined ? T(`${it.sources.length} 个文件`) : it.name;
+  const tail = it.kind === "convert" ? it.target : joined ? `${it.name}.${it.target}` : it.kind === "ocr" ? "txt" : "pdf";
   return h("div", { class: "step " + it.status, "data-item": it.id },
     h("span", { class: "dot" }),
     h("div", { class: "what", title: it.src }, h("b", {}, T(KIND[it.kind])), h("span", { class: "clip" }, name), h("span", { class: "mute" }, `→ ${tail}`)),
@@ -220,8 +224,9 @@ function chip(it) {
   return h("div", { class: "chip", "data-item": it.id },
     h("span", { class: "tag" }, extOf(it.name).toUpperCase()),
     h("span", { class: "grow clip", title: it.src }, it.name), h("span", { class: "size num" }, size(it.size)),
-    itemFormat(it), tuneBtn(it), iconBtn("x", "移除", () => quiet(call("remove", [it.id]))));
+    itemFormat(it), cutBtn(it), tuneBtn(it), iconBtn("x", "移除", () => quiet(call("remove", [it.id]))));
 }
+const cutBtn = it => it.kind === "convert" && it.category === "video" && iconBtn("cut", edited(it.opts) ? "已编辑，点击修改" : "编辑视频", () => editItem(it), edited(it.opts) ? "on" : "");
 const tuneBtn = it => (fieldsFor(it).length
   ? iconBtn("tune", "调整参数", () => optionsDialog(it), Object.keys(it.opts).length ? "on" : "") : h("span", { style: "width:32px" }));
 
@@ -268,7 +273,7 @@ function desktopView() {
   return h("div", { class: "desk" },
     h("nav", { class: "side" },
       h("div", { class: "brand" }, h("span", { class: "mark" }, icon("swap")), T("格式转换器")),
-      nav("plus", "新建转换", newSession, "new"), nav("pdf", "PDF 工具", pdfDialog), nav("eye", "自动转换", watchDialog),
+      nav("plus", "新建转换", newSession, "new"), nav("cut", "视频编辑", videoDialog), nav("pdf", "PDF 工具", pdfDialog), nav("eye", "自动转换", watchDialog),
       h("div", { class: "hist" }, history()), nav("gear", "设置", settingsDialog)),
     h("main", { class: "main" },
       h("div", { class: "head" }, h("h1", { class: "grow clip" }, s && s.items.length ? titleOf(s) : ""), layoutToggle()),
@@ -285,11 +290,11 @@ function row(it) {
   const state = it.status === "running" ? h("div", { style: "display:flex;align-items:center;gap:8px" }, h("div", { class: "grow" }, progressBar(it)[0]), progressBar(it)[1])
     : h("div", { class: "clip num", title: outcome(it) }, outcome(it));
   return h("div", { class: "row " + it.status, "data-item": it.id },
-    h("div", { class: "name" }, h("span", { class: "tag" }, extOf(it.name).toUpperCase() || "PDF"), h("span", { class: "clip", title: it.src }, it.name)),
+    h("div", { class: "name" }, h("span", { class: "tag" }, (it.kind === "merge" ? "PDF" : it.kind === "vmerge" ? it.target : extOf(it.name)).toUpperCase()), h("span", { class: "clip", title: it.src }, it.name)),
     h("span", { class: "mute num c-size" }, size(it.size)),
     canEdit && it.kind === "convert" ? itemFormat(it) : h("span", { class: "mute" }, it.kind === "convert" ? it.target.toUpperCase() : T(KIND[it.kind])),
     h("div", { class: "state" }, state),
-    h("div", { class: "right" }, it.status === "ready" ? tuneBtn(it) : actions(it, true),
+    h("div", { class: "right" }, it.status === "ready" ? [cutBtn(it), tuneBtn(it)] : actions(it, true),
       canEdit && iconBtn("x", "移除", () => quiet(call("remove", [it.id])))));
 }
 function listView() {
@@ -299,7 +304,7 @@ function listView() {
     h("header", { class: "top" },
       h("div", { class: "brand" }, h("span", { class: "mark" }, icon("swap")), T("格式转换器")),
       btn("新建", newSession, "", "plus"), btn("历史记录", e => { e.stopPropagation(); S.menu = !S.menu; render(); }, "", "clock"),
-      btn("PDF 工具", pdfDialog, "", "pdf"), btn("自动转换", watchDialog, "", "eye"),
+      btn("视频编辑", videoDialog, "", "cut"), btn("PDF 工具", pdfDialog, "", "pdf"), btn("自动转换", watchDialog, "", "eye"),
       h("span", { class: "grow" }), layoutToggle(), iconBtn("gear", "设置", settingsDialog)),
     S.menu && h("div", { class: "menu", onclick: e => e.stopPropagation() },
       S.sessions.some(x => x.items.length) ? history() : h("p", { class: "mute", style: "padding:10px" }, T("还没有记录"))),
@@ -448,7 +453,7 @@ async function pdfDialog(preset) {
     go.textContent = T({ merge: "合并", split: "拆分", ocr: "开始识别" }[mode]);
     go.disabled = P.files.length < (mode === "merge" ? 2 : 1);
   }
-  const pick = () => quiet(call("pick_files", true).then(add));
+  const pick = () => quiet(call("pick_files", "pdf").then(add));
   async function run() {
     if (!S.settings.output_mode && !(await askOutput())) return;
     const opts = mode === "ocr" ? { ocr_language: langSel.value } : mode === "split" ? { mode: split, ...(split === "every" ? { every: +everyIn.value } : split === "each" ? {} : { pages: pagesIn.value }) } : {};
@@ -605,6 +610,9 @@ const handlers = {
       const name = tools.find(t => t.id === id).name;
       if (state === "ready") toast(`${name} 已安装`);
       if (state === "error") toast(`${name} 下载失败：${message}`);
+      const next = S.afterTool[id];
+      delete S.afterTool[id];
+      if (state === "ready" && next) next();
     }
     const card = document.querySelector(`[data-tool="${id}"]`);
     if (state === "downloading" && card && card.dataset.state === state) {
@@ -622,6 +630,7 @@ const handlers = {
       card.querySelector(".bar").firstChild.style.width = `${u.total ? u.done / u.total * 100 : 0}%`;
     } else renderSoon();
   },
+  preview(e) { editors.get(e.id)?.(e); },
   dropped({ paths }) { dropTarget ? dropTarget(paths) : quiet(addPaths(paths)); },
   async external({ paths, to }) {
     const r = await call("add_external", paths, to);
