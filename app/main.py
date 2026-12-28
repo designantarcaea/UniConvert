@@ -30,7 +30,8 @@ class Dialogs:
     def files(self, kind=""):
         import webview
         only = {"pdf": ["PDF 和图片 (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff)"],
-                "video": [f"视频 ({';'.join('*.' + e for e in formats.INPUTS['video'].split())})"]}
+                **{k: [f"{name} ({';'.join('*.' + e for e in formats.INPUTS[k].split())})"]
+                   for k, name in (("video", "视频"), ("audio", "音频"), ("subtitle", "字幕"))}}
         types = [i18n.tr(t, self._lang()) for t in only.get(kind, []) + ["所有文件 (*.*)"]]
         got = self.window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=types)
         return list(got or [])

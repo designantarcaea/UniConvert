@@ -22,9 +22,9 @@ ACTIVE = ("queued", "running", "need_tool")
 OPTION_KEYS = {
     "quality", "max_side", "target_mb", "background", "strip_metadata", "start", "end", "height", "fps", "mute",
     "audio_kbps", "sample_rate", "mono", "dpi", "pages", "ocr", "ocr_language", "mode", "every",
-    "rotate", "flip_h", "flip_v", "crop", "speed", "volume",
+    "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music",
 }
-CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume"}
+CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs"}
 
 
 def new_id() -> str:
@@ -151,8 +151,9 @@ class Manager:
                     return s, it
         raise ConvertError("找不到这个任务。")
 
-    def _push(self, sid: str, it: dict) -> None:
-        self.emit("item", {"id": sid, "item": dict(it)})
+    def _push(self, sid: str, it: dict, light: bool = False) -> None:
+        """light 用于频繁的进度更新：不带参数，因为里面可能有几千条字幕。"""
+        self.emit("item", {"id": sid, "item": {k: v for k, v in it.items() if not (light and k == "opts")}})
 
     def edit(self, ids: list[str], target: Optional[str], opts: Optional[dict]) -> None:
         with self.lock:
@@ -268,7 +269,7 @@ class Manager:
             if formats.category(formats.ext_of(p)) != "video" or not Path(p).is_file():
                 raise ConvertError(f"不能用于这个文件：{Path(p).name}")
         edits = [{k: v for k, v in (c.get("edit") or {}).items() if k in CLIP_KEYS and v not in (None, "", False)} for c in clips]
-        keep = {k: v for k, v in opts.items() if k in ("canvas", "quality", "target_mb") and v not in (None, "")}
+        keep = {k: v for k, v in opts.items() if k in ("canvas", "quality", "target_mb", "music") and v not in (None, "")}
         with self.lock:
             s = self.session(sid)
             it = self._item(paths[0], target, {**keep, "clips": edits}, "video", "vmerge", paths)
@@ -372,7 +373,9 @@ class Manager:
             def progress(p: float) -> None:
                 if time.time() - last[0] > 0.12:
                     last[0] = time.time()
-                    self._set(sid, it, progress=round(p, 4))
+                    with self.lock:
+                        it["progress"] = round(p, 4)
+                        self._push(sid, it, light=True)
 
             stem = it["name"] if it["kind"] in ("merge", "vmerge") else formats.stem_of(src)
             ctx = Ctx(src, formats.ext_of(src), it["target"], work, _safe_name(stem), dict(it["opts"]), progress, cancel)

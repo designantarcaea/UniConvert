@@ -122,6 +122,84 @@ class Edit(Case):
             with self.assertRaises(ConvertError):
                 media.merge(self.ctx(a, "mp4"), bad)
 
+    def text_rows(self, p, at, color=(255, 255, 255)):
+        """这一帧里有没有字幕，返回文字所在的上下范围（占画面高度的比例）。"""
+        im = self.look(p, at)[4]
+        w, h = im.size
+        px = im.load()
+        rows = [y for y in range(h) if sum(all(abs(a - b) < 45 for a, b in zip(px[x, y], color)) for x in range(0, w, 2)) >= 3]
+        return (rows[0] / h, rows[-1] / h) if rows else None
+
+    def test_subtitles(self):
+        src = self.clip(size=(640, 360), sec=6)
+        subs = {"cues": [[1, 2, "第一句字幕"], [3, 5, "第二句很长的字幕", "第二句\n很长的字幕"], [4, 4.5, "  "]]}
+        out = self.conv(src, "mp4", subs=subs)
+        self.assertEqual([bool(self.text_rows(out, t)) for t in (0.5, 1.5, 2.5, 3.5, 5.5)], [False, True, False, True, False])
+        one, two = self.text_rows(out, 1.5), self.text_rows(out, 3.5)
+        self.assertGreater(one[0], 0.8)
+        self.assertGreater(two[1] - two[0], (one[1] - one[0]) * 1.6, "应该是两行")
+        with self.subTest("截取和变速后仍对得上"):
+            out = self.conv(src, "mp4", subs=subs, start="2.5", speed=2)  # 第二句应在 0.25~1.25 秒
+            self.assertEqual([bool(self.text_rows(out, t)) for t in (0.1, 0.5, 1.1, 1.5)], [False, True, True, False])
+        with self.subTest("样式"):
+            plain = self.clip("p.mp4", (640, 360), 3, color=B)
+            out = self.conv(plain, "mp4", subs={**subs, "place": "top", "size": "l", "color": "yellow"}, rotate=90)
+            top = self.text_rows(out, 1.5, (255, 225, 0))
+            self.assertLess(top[1], 0.25, "旋转后字幕仍应是正的，在最上面")
+        with self.subTest("特殊字符"):
+            odd = {"cues": [[0, 2, "{\\b1}a\\Nb%,;:'[x]"]]}
+            self.assertTrue(self.text_rows(self.conv(src, "mp4", subs=odd), 1))
+        self.assertTrue(self.text_rows(self.conv(src, "gif", subs=subs), 1.5))
+        out = self.conv(src, "mp4", subs=subs, target_mb=0.3)
+        self.assertTrue(self.text_rows(out, 1.5))
+        for bad in ({"cues": [["a", 1, "x"]]}, {"cues": [[0, 1, "x"]], "size": "xx"}):
+            with self.assertRaises(ConvertError):
+                self.conv(src, "mp4", subs=bad)
+
+    def level(self, p, start, length, freq=None):
+        band = f"bandpass=f={freq}:w=60," if freq else ""
+        t = subprocess.run([FF, "-ss", str(start), "-t", str(length), "-i", p, "-af", band + "volumedetect", "-f", "null", "NUL"],
+                           capture_output=True, text=True).stderr
+        return float(t.split("mean_volume:")[1].split()[0])
+
+    def test_music(self):
+        src = self.clip(sec=6)  # 原声 440 Hz
+        song = self.dir / "配乐 1.mp3"  # 2 秒的 1500 Hz，需要循环
+        subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "sine=1500:d=2", song], check=True)
+        out = self.conv(src, "mp4", music={"path": str(song), "volume": 100})
+        self.assertAlmostEqual(self.look(out)[1], 6, delta=0.15)
+        for at in (0.5, 3, 4.3):
+            self.assertGreater(self.level(out, at, 0.5, 1500), -35, f"第 {at} 秒应有配乐（自动循环）")
+            self.assertGreater(self.level(out, at, 0.5, 440), -35, "原声应保留")
+        self.assertLess(self.level(out, 5.8, 0.15, 1500), self.level(out, 3, 0.5, 1500) - 12, "结尾应淡出")
+        low = self.conv(src, "mp4", music={"path": str(song), "volume": 25, "fade": False})
+        self.assertAlmostEqual(self.level(out, 3, 0.5, 1500) - self.level(low, 3, 0.5, 1500), 12, delta=2)
+        self.assertGreater(self.level(low, 5.7, 0.2, 1500), self.level(low, 3, 0.5, 1500) - 3)
+        for opts in ({"mute": True}, {"speed": 2}):
+            with self.subTest(opts):
+                got = self.conv(src, "mp4", music={"path": str(song)}, **opts)
+                self.assertGreater(self.level(got, 0.5, 0.5, 1500), -40, "配乐不受静音和变速影响")
+                self.assertEqual(self.level(got, 0.5, 0.5, 440) < -50, "mute" in opts, "变速不改变音高")
+        quiet = self.clip("无声.mp4", sound=False, sec=3)
+        self.assertTrue(self.look(self.conv(quiet, "webm", music={"path": str(song)}))[2])
+        self.conv(src, "mp4", music={"path": str(song)}, target_mb=0.3)
+        self.assertAlmostEqual(self.look_audio(self.conv(src, "mp3", music={"path": str(song)})), 6, delta=0.2)
+        for bad in ("没有.mp3", quiet):
+            with self.assertRaises(ConvertError):
+                self.conv(src, "mp4", music={"path": str(bad)})
+
+    def test_merge_with_subtitles_and_music(self):
+        a, b = self.clip("a.mp4", (640, 360), 3), self.clip("b.mp4", (360, 640), 3, sound=False)
+        song = self.dir / "s.wav"
+        subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "sine=1500:d=9", song], check=True)
+        clips = [{"subs": {"cues": [[1, 2, "甲"]]}}, {"start": "1", "subs": {"cues": [[1.5, 2.5, "乙乙乙乙"]], "size": "l"}}]
+        for sources, sound in (([a, b], True), ([b, b], False)):
+            out = media.merge(self.ctx(a, "mp4", clips=clips, music={"path": str(song), "volume": 80}), sources)[0]
+            self.assertEqual([bool(self.text_rows(out, t)) for t in (0.5, 1.5, 2.5, 3.2, 4, 4.8)], [False, True, False, False, True, False])
+            self.assertGreater(self.level(out, 4, 0.5, 1500), -35)
+            self.assertEqual(self.level(out, 1, 0.5, 440) > -40, sound)
+            self.assertAlmostEqual(self.look(out)[1], 5, delta=0.15)
+
 
 if __name__ == "__main__":
     unittest.main()

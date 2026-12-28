@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from .. import tools
 from . import ConvertError, Ctx
@@ -16,7 +17,7 @@ LOSSLESS_AUDIO = {"wav", "flac", "aiff"}
 CRF = {"high": 18, "medium": 23, "small": 28}
 VP9 = {"high": 24, "medium": 32, "small": 38}
 MPEG_Q = {"high": 2, "medium": 4, "small": 8}
-EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume")
+EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music")
 H264_FAMILY = {"mp4", "m4v", "mov", "mkv", "flv", "ts"}
 
 
@@ -83,7 +84,8 @@ def convert(ctx: Ctx) -> list:
 # ---------- 编辑 ----------
 @dataclass
 class Edits:
-    video: list  # 视频滤镜
+    video: list  # 画面的旋转、翻转、裁切
+    timing: list  # 变速，必须放在字幕之后
     audio: list  # 声音滤镜
     speed: float
     size: tuple  # 编辑后的画面大小
@@ -121,7 +123,7 @@ def display_size(video: dict | None) -> tuple[int, int]:
 
 def edit_filters(o: dict, info: dict) -> Edits:
     """顺序与编辑界面一致：先旋转，再翻转，然后在转好的画面上裁切，最后变速。"""
-    video, audio = [], []
+    video, timing, audio = [], [], []
     w, h = display_size(info["video"])
     rotate = int(_number(o, "rotate", 0, 0, 270))
     if rotate not in (0, 90, 180, 270):
@@ -144,7 +146,7 @@ def edit_filters(o: dict, info: dict) -> Edits:
         w, h = round(w * cw / 2) * 2, round(h * ch / 2) * 2
     speed = _number(o, "speed", 1, 0.1, 10)
     if speed != 1:
-        video += [f"setpts=(PTS-STARTPTS)/{speed:g}", f"fps={min(frame_rate(info['video']), 60):.3f}"]
+        timing += [f"setpts=(PTS-STARTPTS)/{speed:g}", f"fps={min(frame_rate(info['video']), 60):.3f}"]
         left = speed
         while left > 2:
             audio.append("atempo=2")
@@ -158,7 +160,81 @@ def edit_filters(o: dict, info: dict) -> Edits:
         audio.append(f"volume={volume / 100:g}")
         if volume > 100:
             audio.append("alimiter=limit=0.95:level=0")  # 调大时防止爆音
-    return Edits(video, audio, speed, (max(16, round(w)) // 2 * 2, max(16, round(h)) // 2 * 2))
+    return Edits(video, timing, audio, speed, (max(16, round(w)) // 2 * 2, max(16, round(h)) // 2 * 2))
+
+
+# ---------- 字幕 ----------
+SUB_SIZE = {"s": 0.05, "m": 0.065, "l": 0.09}  # 占画面短边的比例，与编辑界面一致
+SUB_PLACE = {"bottom": 2, "middle": 5, "top": 8}
+SUB_COLOR = {"white": "&H00FFFFFF", "yellow": "&H0000E1FF"}
+SUB_FONT = "Microsoft YaHei"
+
+
+def _ass_time(t: float) -> str:
+    n = max(0, round(t * 100))
+    return f"{n // 360000}:{n // 6000 % 60:02d}:{n // 100 % 60:02d}.{n % 100:02d}"
+
+
+def burn_filter(ctx: Ctx, o: dict, size: tuple, name: str) -> list:
+    """把字幕写成 ASS 文件，返回烧录用的滤镜。字幕时间以原视频为准，这里换算成截取后的时间。
+
+    换行由界面算好（中文没有空格，播放库不会自动换行），所以关闭自动换行。
+    """
+    subs = o.get("subs")
+    if not subs:
+        return []
+    try:
+        ratio, place, color = SUB_SIZE[subs.get("size", "m")], SUB_PLACE[subs.get("place", "bottom")], SUB_COLOR[subs.get("color", "white")]
+        cues = [(float(c[0]), float(c[1]), str(c[3] if len(c) > 3 and c[3] else c[2])) for c in subs["cues"]]
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        raise ConvertError("字幕内容无效。")
+    shift, last = parse_time(o.get("start")) or 0, parse_time(o.get("end")) or 1e9
+    w, h = size
+    font, edge = max(8, round(min(w, h) * ratio)), max(1.0, min(w, h) * ratio * 0.055)
+    lines = []
+    for a, b, text in cues:
+        text = text.strip()
+        if text and b > a and b > shift and a < last:
+            text = text.replace("\\", "\\\u200b").replace("{", "\\{").replace("}", "\\}").replace("\r", "").replace("\n", "\\N")
+            lines.append(f"Dialogue: 0,{_ass_time(max(a, shift) - shift)},{_ass_time(min(b, last) - shift)},S,,0,0,0,,{text}")
+    if not lines:
+        return []
+    (ctx.work / name).write_text(
+        f"[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
+        "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: S,{SUB_FONT},{font},{color},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,{edge:.1f},0,{place},0,0,"
+        f"{round(h * 0.05)},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        + "\n".join(lines) + "\n", encoding="utf-8")
+    return [f"ass={name}"]  # 相对路径，由工作目录决定，避开 Windows 路径的转义问题
+
+
+# ---------- 配乐 ----------
+TONE = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+
+
+def music_input(ctx: Ctx) -> tuple[list, str] | None:
+    """返回 (输入参数, 音量滤镜)。没有配乐时返回 None。"""
+    m = ctx.opts.get("music")
+    if not m:
+        return None
+    path = Path(str(m.get("path") or ""))
+    if not path.is_file():
+        raise ConvertError(f"找不到配乐文件，可能已被移动或删除：{path.name}")
+    if not probe(ctx, path)["audio"]:
+        raise ConvertError(f"配乐文件里没有声音：{path.name}")
+    return ["-stream_loop", "-1", "-i", path], f"volume={_number(m, 'volume', 50, 1, 200) / 100:g}"
+
+
+def mix_graph(ctx: Ctx, voice: str | None, music: str, volume: str, span: float) -> str:
+    """原声（可以没有）加上循环播放的配乐，总长等于画面长度。"""
+    fade = min(2.0, span / 4)
+    tail = f",afade=t=out:st={span - fade:.3f}:d={fade:.3f}" if ctx.opts["music"].get("fade", True) else ""
+    track = f"[{music}]{TONE},{volume},atrim=duration={span:.3f},asetpts=PTS-STARTPTS{tail}"
+    if not voice:
+        return track + "[a]"
+    return (f"{voice},{TONE},apad,atrim=duration={span:.3f},asetpts=PTS-STARTPTS[voice];{track}[song];"
+            "[voice][song]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]")
 
 
 CANVAS = {"1080p": (1920, 1080), "1080v": (1080, 1920), "720p": (1280, 720), "720v": (720, 1280), "square": (1080, 1080)}
@@ -177,6 +253,8 @@ def merge(ctx: Ctx, sources: list) -> list:
             raise ConvertError(f"第 {n + 1} 个文件里没有画面，或已损坏。")
         clip, span = trim(o, info["duration"])
         e = edit_filters(o, info)
+        subs = burn_filter(ctx, o, e.size, f"subs{n}.ass")
+        e.timing = subs + e.timing if subs else e.timing
         parts.append((info, o, [*clip, "-i", src], span / e.speed, e))
     canvas = ctx.opts.get("canvas")
     if canvas and canvas not in CANVAS:
@@ -187,22 +265,25 @@ def merge(ctx: Ctx, sources: list) -> list:
     graph, joints = [], ""
     for n, (info, o, _, span, e) in enumerate(parts):
         graph.append(f"[{n}:v:0]" + ",".join(["scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1", *e.video,
-                     f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
-                     f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2", "setsar=1", f"fps={fps:.3f}", "format=yuv420p",
+                     f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos", *e.timing,
+                     f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2", "setsar=1", "format=yuv420p", f"fps={fps:.3f}",
                      f"trim=duration={span:.3f}", "setpts=PTS-STARTPTS"]) + f"[v{n}]")
         joints += f"[v{n}]"
         if sound:
-            tone = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
             if info["audio"] and not o.get("mute"):
-                chain = f"[{n}:a:0]" + ",".join([*e.audio, tone, "apad"])
+                chain = f"[{n}:a:0]" + ",".join([*e.audio, TONE, "apad"])
             else:
-                chain = "anullsrc=r=48000:cl=stereo," + tone
+                chain = "anullsrc=r=48000:cl=stereo," + TONE
             graph.append(f"{chain},atrim=duration={span:.3f},asetpts=PTS-STARTPTS[a{n}]")
             joints += f"[a{n}]"
-    graph.append(f"{joints}concat=n={len(parts)}:v=1:a={int(sound)}[v]" + ("[a]" if sound else ""))
-    inputs = [arg for p in parts for arg in p[2]]
+    inputs, total, music = [arg for p in parts for arg in p[2]], sum(p[3] for p in parts), music_input(ctx)
+    graph.append(f"{joints}concat=n={len(parts)}:v=1:a={int(sound)}[v]" + (("[joined]" if music else "[a]") if sound else ""))
+    if music:
+        inputs += music[0]
+        graph.append(mix_graph(ctx, "[joined]anull" if sound else None, f"{len(parts)}:a:0", music[1], total))
+        sound = True
     maps = ["-map", "[v]"] + (["-map", "[a]"] if sound else [])
-    return _encode(ctx, inputs, ["-filter_complex", ";".join(graph)], maps, sum(p[3] for p in parts), not sound, True)
+    return _encode(ctx, inputs, ["-filter_complex", ";".join(graph)], maps, total, not sound, True)
 
 
 def _ffmpeg(ctx: Ctx, inputs, args, span, out=None, low=0.0, high=1.0) -> None:
@@ -213,12 +294,16 @@ def _ffmpeg(ctx: Ctx, inputs, args, span, out=None, low=0.0, high=1.0) -> None:
         return bool(re.fullmatch(r"[a-z_0-9]+=.*", text))
 
     ctx.run([tools.find("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *inputs,
-             "-progress", "pipe:1", "-nostats", *args, out or ctx.out()], on_line=line)
+             "-progress", "pipe:1", "-nostats", *args, out or ctx.out()], on_line=line, cwd=ctx.work)
 
 
 def _audio(ctx: Ctx, clip, span, edits: Edits) -> list:
     t = ctx.target
-    args = ["-map", "0:a:0", "-vn", "-c:a", AUDIO_CODEC[t]] + (["-af", ",".join(edits.audio)] if edits.audio else [])
+    args = ["-map", "0:a:0", "-vn"] + (["-af", ",".join(edits.audio)] if edits.audio else [])
+    if music := music_input(ctx):
+        clip = clip + music[0]
+        args = ["-filter_complex", mix_graph(ctx, "[0:a:0]" + ",".join(edits.audio or ["anull"]), "1:a:0", music[1], span), "-map", "[a]"]
+    args += ["-c:a", AUDIO_CODEC[t]]
     kbps = ctx.num("audio_kbps", 16, 640)
     size = ctx.num("target_mb", 0.01, 100000)
     if size:
@@ -253,7 +338,9 @@ def _scale(ctx: Ctx, even=True) -> str:
 def _gif(ctx: Ctx, clip, span, edits: Edits) -> list:
     fps = ctx.num("fps", 1, 50) or 12
     h = int(ctx.num("height", 16, 2160) or 360)
-    vf = ",".join(edits.video + [""]) + (f"fps={fps:g},scale=-1:'min({h},ih)':flags=lanczos,split[a][b];"
+    subs = burn_filter(ctx, ctx.opts, edits.size, "subs.ass")
+    first = [*edits.video, f"scale=-1:'min({h},ih)':flags=lanczos", *subs, *edits.timing]
+    vf = ",".join(first) + (f",fps={fps:g},split[a][b];"
           "[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")
     _ffmpeg(ctx, clip, ["-an", "-vf", vf, "-loop", 0], span)
     return [ctx.out()]
@@ -271,19 +358,23 @@ def _can_copy(ctx: Ctx, info) -> bool:
 def _video(ctx: Ctx, info, clip, span, edits: Edits) -> list:
     t = ctx.target
     mute = bool(ctx.opts.get("mute")) or not info["audio"]
-    maps = ["-map", "0:v:0"] + ([] if mute else ["-map", "0:a:0"]) + ["-sn", "-dn", "-map_metadata", "0"]
+    music = music_input(ctx)
+    maps = ["-map", "0:v:0"] + (["-map", "[a]"] if music else [] if mute else ["-map", "0:a:0"]) + ["-sn", "-dn", "-map_metadata", "0"]
 
     if _can_copy(ctx, info):  # 编码已经兼容：只换封装，速度快且无损
         _ffmpeg(ctx, clip, maps + ["-c", "copy"] + _tail(t), span)
         return [ctx.out()]
 
-    vf = [*edits.video, _scale(ctx)]
+    vf = [*edits.video, _scale(ctx), *burn_filter(ctx, ctx.opts, edits.size, "subs.ass"), *edits.timing]
     fps = ctx.num("fps", 1, 240)
     if fps:
         vf.append(f"fps={fps:g}")
     elif t == "mpg":
         vf.append("fps=25")
     sound = ["-af", ",".join(edits.audio)] if edits.audio and not mute else []
+    if music:
+        voice = None if mute else "[0:a:0]" + ",".join(edits.audio or ["anull"])
+        clip, sound, mute = clip + music[0], ["-filter_complex", mix_graph(ctx, voice, "1:a:0", music[1], span)], False
     return _encode(ctx, clip, ["-vf", ",".join(vf)], maps, span, mute, False, sound)
 
 

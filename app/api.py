@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import subprocess
 import threading
 import time
@@ -43,7 +44,9 @@ class Emitter:
 
     def __call__(self, kind: str, data: dict) -> None:
         with self.cond:
-            if kind == "item":  # 同一任务只保留最新状态
+            if kind == "item":  # 同一任务只保留最新状态；进度更新不带参数，所以要和之前的合并
+                old = next((e[1]["item"] for e in self.events if e[0] == "item" and e[1]["item"]["id"] == data["item"]["id"]), {})
+                data = {**data, "item": {**old, **data["item"]}}
                 self.events = [e for e in self.events if not (e[0] == "item" and e[1]["item"]["id"] == data["item"]["id"])]
             self.events.append((kind, data))
             self.cond.notify()
@@ -215,6 +218,23 @@ class Api:
     @public
     def video_close(self, pid):
         self._previews.close(pid)
+
+    @public
+    def load_subtitles(self, path):
+        """读取字幕文件，返回 [[开始, 结束, 文字]]。"""
+        from .engines import misc, read_text
+        ext = formats.ext_of(path)
+        if formats.category(ext) != "subtitle":
+            raise ConvertError("请选择 SRT、VTT、ASS 或 LRC 字幕文件。")
+        cues = misc.parse_subs(read_text(Path(path)), formats.canon(ext))
+        if len(cues) > 3000:
+            raise ConvertError("字幕太多了（超过 3000 条）。")
+        return [[round(a, 3), round(b, 3), re.sub(r"</?[biu]>", "", t)] for a, b, t in cues]
+
+    @public
+    def music_info(self, path):
+        """配乐文件的名称、时长和能否试听。"""
+        return self._previews.sound(path)
 
     @public
     def video_merge(self, sid, clips, target, opts, name=""):

@@ -46,7 +46,7 @@ const ICONS = {
   folder: "M4 6h6l2 2h8v11H4z", desk: "M4 5h16v14H4zM10 5v14", rows: "M4 6h16M4 12h16M4 18h16", drop: "M12 4v11M7 10l5 5 5-5M5 20h14",
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2", again: "M5 12a7 7 0 107-7H7M10 2L7 5l3 3", arrowu: "M12 18V6M7 11l5-5 5 5",
   cut: "M8.2 8.2L20 19M8.2 15.8L20 5M6 9a2.6 2.6 0 100-5.2A2.6 2.6 0 006 9zM6 20.2A2.6 2.6 0 106 15a2.6 2.6 0 000 5.2z", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4",
-  play: "M8 5.5v13l10.5-6.5z", pause: "M8.5 6v12M15.5 6v12", cw: "M19 12a7 7 0 11-2.1-5L19 9M19 4.5V9h-4.5", ccw: "M5 12a7 7 0 102.1-5L5 9M5 4.5V9h4.5",
+  note: "M9 18V5.5l10-2V16M9 18a2.6 2.6 0 11-5.2 0A2.6 2.6 0 019 18zM19 16a2.6 2.6 0 11-5.2 0A2.6 2.6 0 0119 16z", play: "M8 5.5v13l10.5-6.5z", pause: "M8.5 6v12M15.5 6v12", cw: "M19 12a7 7 0 11-2.1-5L19 9M19 4.5V9h-4.5", ccw: "M5 12a7 7 0 102.1-5L5 9M5 4.5V9h4.5",
   fliph: "M12 3.5v17M9 7L3.5 17H9zM15 7l5.5 10H15z", flipv: "M3.5 12h17M7 9l10-5.5V9zM7 15l10 5.5V15z",
 };
 function icon(name) {
@@ -322,10 +322,12 @@ function listView() {
 
 // ---------- 弹窗 ----------
 function dialog(title, body, foot, onclose) {
+  const leave = () => { if (!d.guard || d.guard()) d.close(); }; // guard 返回 false 表示先别关
   const d = h("dialog", { "aria-label": T(title) },
-    h("div", { class: "dh" }, h("h2", {}, T(title)), iconBtn("x", "关闭", () => d.close())), h("div", { class: "db" }, body), foot && h("div", { class: "df" }, foot));
+    h("div", { class: "dh" }, h("h2", {}, T(title)), iconBtn("x", "关闭", () => leave())), h("div", { class: "db" }, body), foot && h("div", { class: "df" }, foot));
   d.addEventListener("close", () => { d.remove(); onclose && onclose(); });
-  d.addEventListener("mousedown", e => { if (e.target === d) d.close(); });
+  d.addEventListener("mousedown", e => { if (e.target === d) leave(); });
+  d.addEventListener("cancel", e => { if (e.target === d) { e.preventDefault(); leave(); } });
   document.body.append(d);
   d.showModal();
   return d;
@@ -598,7 +600,7 @@ const handlers = {
     const s = S.sessions.find(x => x.id === id), i = s ? s.items.findIndex(x => x.id === item.id) : -1;
     if (i < 0) return;
     const old = s.items[i];
-    s.items[i] = item;
+    item = s.items[i] = { ...old, ...item };
     if (id === S.active) patchItem(old, item);
     else if (old.status === "need_tool" || item.status === "need_tool") renderSoon();
   },

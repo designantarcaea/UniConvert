@@ -57,6 +57,20 @@ class Previews:
         return (v["codec_name"] in video and v.get("pix_fmt") in ("yuv420p", "yuvj420p")
                 and (a is None or a["codec_name"] in audio))
 
+    @staticmethod
+    def sound(path: str) -> dict:
+        src = Path(path)
+        ext = formats.ext_of(src)
+        if formats.category(ext) not in ("audio", "video") or not src.is_file():
+            raise ConvertError("请选择音频文件。")
+        if tools.missing(["ffmpeg"]):
+            return {"needs": ["ffmpeg"]}
+        info = media.probe(Ctx(src, ext, "mp3", src.parent, "sound"))
+        if not info["audio"]:
+            raise ConvertError("这个文件里没有声音。")
+        plays = ext in ("mp3", "wav", "ogg", "oga", "opus", "flac", "m4a", "aac", "mp4", "webm")
+        return {"path": str(src), "name": src.name, "duration": info["duration"], "url": src.resolve().as_uri() if plays else None}
+
     def _get(self, pid: str) -> dict:
         with self.lock:
             if pid not in self.open_ones:
