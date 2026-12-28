@@ -9,13 +9,14 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import VERSION, formats, i18n, settings, shell, tools, update
+from . import VERSION, formats, i18n, native, settings, shell, tools, update
 from .engines import ConvertError
 from .jobs import Manager, friendly
 from .watch import Watcher
 
 EDITABLE = {"layout": {"desktop", "list"}, "theme": {"system", "light", "dark"},
             "language": {"auto", "zh-CN", "zh-TW"}, "output_mode": {"beside", "folder"}}
+SWITCHES = {"auto_update", "use_office"}
 
 
 def public(fn):
@@ -72,6 +73,7 @@ class Api:
     @public
     def boot(self):
         return {"settings": settings.load(), "lang": self._lang, "sessions": self._jobs.snapshot(), "tools": tools.info(),
+                "office": native.names(),
                 "groups": formats.GROUPS, "watchTargets": sorted({t for ts in formats.TARGETS.values() for t in ts}),
                 "targets": {e: formats.targets_for(e) for e in formats.CATEGORY},
                 "categoryNames": formats.CATEGORY_NAMES, "version": VERSION, "tw": i18n.table()}
@@ -159,7 +161,7 @@ class Api:
                 clean[k] = v
             elif k == "output_dir" and isinstance(v, str) and (v == "" or Path(v).is_dir()):
                 clean[k] = v
-            elif k == "auto_update" and isinstance(v, bool):
+            elif k in SWITCHES and isinstance(v, bool):
                 clean[k] = v
             elif k == "ocr_language" and isinstance(v, str):
                 clean[k] = v

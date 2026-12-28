@@ -33,6 +33,7 @@ DEFAULTS = {
     "ocr_language": "auto",
     "watch": [],               # [{id, folder, target, enabled}]
     "last_target": {},         # {类别: 目标格式}
+    "use_office": True,        # 优先使用已装的 Microsoft Office 或 WPS
     "auto_update": True,       # 自动检查更新（只提醒，不自动下载）
     "last_check": 0,
     "skip_version": "",

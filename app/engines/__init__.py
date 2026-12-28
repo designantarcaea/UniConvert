@@ -15,6 +15,14 @@ class ConvertError(Exception):
     """能直接展示给用户的错误。"""
 
 
+class NeedTool(ConvertError):
+    """需要先下载辅助工具才能继续。"""
+
+    def __init__(self, message: str, needs: list[str]):
+        super().__init__(message)
+        self.needs = needs
+
+
 @dataclass
 class Ctx:
     src: Path
@@ -25,6 +33,7 @@ class Ctx:
     opts: dict = field(default_factory=dict)
     on_progress: Callable[[float], None] = lambda p: None
     cancel: threading.Event = field(default_factory=threading.Event)
+    via: str = ""  # 实际用了哪个 Office 程序，显示给用户看
 
     def progress(self, fraction: float) -> None:
         self.check()

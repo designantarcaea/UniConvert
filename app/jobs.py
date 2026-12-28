@@ -11,8 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import convert, formats, i18n, settings, tools
-from .engines import ConvertError, Ctx
+from . import convert, formats, i18n, native, settings, tools
+from .engines import ConvertError, Ctx, NeedTool
 from .net import Cancelled, DownloadError
 
 HISTORY = "history.json"
@@ -163,6 +163,7 @@ class Manager:
                         continue
                     if target != it["target"]:
                         it["opts"] = {}
+                        it.pop("skip_native", None)
                     it["target"] = target
                     remembered = settings.load()["last_target"]
                     if remembered.get(it["category"]) != target:
@@ -191,7 +192,7 @@ class Manager:
                 if it["status"] in ("queued", "running"):
                     continue
                 it.update(progress=0, message="", output=None, out_size=None, dest=dest,
-                          needs=tools.missing(self._needs(it)))
+                          via="", needs=self._missing(it))
                 it["status"] = "need_tool" if it["needs"] else "queued"
                 if not it["needs"]:
                     self.cancels[iid] = threading.Event()
@@ -204,6 +205,15 @@ class Manager:
     def _needs(it: dict) -> list[str]:
         return tools.CATALOG and (formats.tools_needed(formats.ext_of(it["src"]), it["target"])
                                   if it["kind"] == "convert" else [])
+
+    def _missing(self, it: dict) -> list[str]:
+        """还缺哪些工具。装了 Office 或 WPS 时先不要求 LibreOffice，它们失败了再提示。"""
+        needs = tools.missing(self._needs(it))
+        if "libreoffice" in needs and not it.get("skip_native"):
+            step = formats.office_step(formats.ext_of(it["src"]), it["target"])
+            if step and native.plan(*step):
+                needs.remove("libreoffice")
+        return needs
 
     def _cancel(self, it: dict) -> None:
         if it["id"] in self.cancels:
@@ -286,7 +296,7 @@ class Manager:
 
     def start_waiting(self, waiting: list[dict]) -> None:
         for it in waiting:
-            it["needs"] = tools.missing(self._needs(it))
+            it["needs"] = self._missing(it)
             if it["needs"]:
                 self._push(self.find(it["id"])[0]["id"], it)
             else:
@@ -342,6 +352,8 @@ class Manager:
 
             stem = it["name"] if it["kind"] == "merge" else formats.stem_of(src)
             ctx = Ctx(src, formats.ext_of(src), it["target"], work, _safe_name(stem), dict(it["opts"]), progress, cancel)
+            if it.get("skip_native"):
+                ctx.opts["skip_native"] = True
             if ctx.opts.get("ocr") and not ctx.opts.get("ocr_language"):
                 ctx.opts["ocr_language"] = settings.load()["ocr_language"]
             outputs = self._engine(it, ctx)
@@ -350,9 +362,11 @@ class Manager:
             label = i18n.ui("拆分") if it["kind"] == "split" else it["target"]
             final = convert.place(outputs, self._dest(it, src), ctx.stem, label)[0]
             self._set(sid, it, status="done", progress=1, output=str(final), out_size=size,
-                      count=len(outputs), finished=time.time())
+                      count=len(outputs), finished=time.time(), via=ctx.via)
         except Cancelled:
             self._set(sid, it, status="cancelled", message="已取消", progress=0)
+        except NeedTool as e:  # Office 或 WPS 没能完成，装好 LibreOffice 后直接用它
+            self._set(sid, it, status="need_tool", needs=e.needs, message=str(e), progress=0, skip_native=True)
         except Exception as e:  # noqa: BLE001 —— 任何错误都要显示给用户，不能让队列停下
             self._set(sid, it, status="error", message=friendly(e), progress=0)
         finally:

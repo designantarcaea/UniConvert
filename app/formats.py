@@ -141,6 +141,20 @@ def tools_needed(ext: str, target: str) -> list[str]:
     return []
 
 
+def office_step(ext: str, target: str) -> tuple[str, str] | None:
+    """这次转换里由 Office 类程序完成的那一步，例如 xls→json 是先 xls→xlsx。"""
+    if "libreoffice" not in tools_needed(ext, target):
+        return None
+    cat, ext = category(ext), canon(ext)
+    if cat == "slides":
+        return ext, target if target in ("pdf", "pptx", "odp") else "pdf"
+    if cat == "sheet":
+        return ext, target if target in ("pdf", "ods") else "xlsx"
+    if ext == "doc" and target not in ("docx", "odt", "rtf", "pdf", "txt"):
+        return ext, "docx"
+    return ext, target
+
+
 def describe(path: str) -> dict:
     ext = ext_of(path)
     cat = category(ext)

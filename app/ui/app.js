@@ -144,12 +144,12 @@ const KIND = { convert: "转换", merge: "合并", split: "拆分", ocr: "文字
 // ---------- 任务的文字说明 ----------
 function outcome(it) {
   if (it.status === "queued") return T("排队中");
-  if (it.status === "need_tool") return T("等待下载辅助工具");
+  if (it.status === "need_tool") return T(it.message || "等待下载辅助工具");
   if (it.status === "cancelled") return T("已取消");
   if (it.status === "error") return TM(it.message, it.name);
   if (it.status === "ready") return it.message ? T(it.message) : T("等待转换");
   const parts = it.count > 1 ? T(`${it.count} 个文件，`) : "";
-  return `${T("完成")} · ${parts}${size(it.size)} → ${size(it.out_size)}`;
+  return `${T("完成")} · ${parts}${size(it.size)} → ${size(it.out_size)}${it.via ? T(` · 使用 ${it.via}`) : ""}`;
 }
 function actions(it, compact) {
   const link = (label, fn) => h("button", { class: "link", onclick: fn }, T(label));
@@ -503,6 +503,8 @@ function drawSettings() {
       h("div", { class: "ctl" }, btn("更改", () => askOutput()))),
     setRow("右键菜单", "在资源管理器里右键点击文件，直接选择「转换为」", h("input", { type: "checkbox", class: "switch", checked: c.context_menu, "aria-label": T("右键菜单"),
       onchange: e => quiet(call("set_context_menu", e.target.checked).then(s => { S.settings = s; drawSettings(); })) })),
+    setRow("使用已装的 Office 或 WPS", B.office.length ? `已找到 ${B.office.join("、")}，会优先使用，通常不用下载 LibreOffice` : "这台电脑上没有找到，会使用 LibreOffice",
+      h("input", { type: "checkbox", class: "switch", checked: c.use_office, disabled: !B.office.length, "aria-label": T("使用已装的 Office 或 WPS"), onchange: e => save("use_office")(e.target.checked) })),
     S.tools.map(t => h("div", { class: "set" }, h("div", {}, t.name, h("small", {}, T(t.purpose))),
       h("div", { class: "ctl mute" }, t.path ? T("已安装") : S.installing[t.id] ? T("正在下载") : btn(`下载（${size(t.size)}）`, () => quiet(call("install_tools", [t.id])))))),
     setRow("自动检查更新", "每天最多一次，只查版本号；下载前会先问你", h("input", { type: "checkbox", class: "switch", checked: c.auto_update, "aria-label": T("自动检查更新"),

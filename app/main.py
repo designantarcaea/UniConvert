@@ -86,7 +86,11 @@ def has_webview2() -> bool:
 
 
 def run(argv=None) -> int:
-    args = parse(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--office-worker"]:  # 由 native.py 启动，只负责操作 Office
+        from . import office_worker
+        return office_worker.main(argv[1])
+    args = parse(argv)
     if args.unregister:  # 卸载程序会调用
         shell.unregister()
         if os.path.isfile(os.path.join(os.environ.get("LOCALAPPDATA", ""), APP_ID, "settings.json")):

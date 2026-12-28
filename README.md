@@ -27,6 +27,8 @@ Windows 桌面应用：转换图片、视频、音频、文档、PDF、表格、
 | Pandoc | Markdown、EPUB、Word 等文档 | 44 MB | 约 0.3 GB |
 | LibreOffice | Office 文件、PDF 转 Word | 359 MB | 约 1.5 GB |
 
+装了 Microsoft Office 或 WPS 时会先用它们，失败了才需要 LibreOffice。应用只打开文件的副本，会禁用宏，也不会动你正开着的文档。WPS 不同版本未必都能用。如果转换总是失败，可以把 `%LOCALAPPDATA%\UniConvert\office.log` 附在反馈里，里面只有程序名和错误，没有文件名。
+
 ## 支持的格式
 
 | 类别 | 可以读取 | 可以转成 |

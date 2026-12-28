@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.0.2
+
+- 新增：装了 Microsoft Office 或 WPS 的电脑，会直接用它们转换 Word、Excel、PowerPoint 文件，通常不用再下载 LibreOffice；转换失败时才提示下载。可在设置里关闭
+- 说明：PDF 转 Word 需要 Word 2013 或更新的版本，WPS 不支持这一项；WPS 不同版本未必都能用
+
 ## 1.0.1
 
 - 新增：检查更新和新版本提醒，安装版可以在应用里直接更新

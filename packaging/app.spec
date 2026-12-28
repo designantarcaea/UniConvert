@@ -11,7 +11,7 @@ datas, binaries, hidden = [(os.path.join(root, "app", "ui"), "app/ui")], [], col
 for pkg in ("winrt", "pillow_heif", "resvg_py", "pypdfium2", "pypdfium2_raw", "backports.zstd"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hidden += h
-hidden += ["_pillow_heif", "clr_loader", "pythonnet", "brotli", "inflate64", "pyppmd", "bcj"]
+hidden += ["_pillow_heif", "clr_loader", "pythonnet", "psutil", "brotli", "inflate64", "pyppmd", "bcj"]
 
 with open(os.path.join(root, "app", "__init__.py"), encoding="utf-8") as f:
     ver = re.search(r'VERSION = "([\d.]+)"', f.read())[1]

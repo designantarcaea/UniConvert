@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<component>
+<registration progid="@PROGID@" classid="@CLSID@" version="1"/>
+<public>
+  <property name="Documents"><get/></property>
+  <property name="Workbooks"><get/></property>
+  <property name="Presentations"><get/></property>
+  <property name="AutomationSecurity"><get/><put/></property>
+  <property name="DisplayAlerts"><get/><put/></property>
+  <property name="EnableEvents"><get/><put/></property>
+  <property name="AskToUpdateLinks"><get/><put/></property>
+  <property name="Visible"><get/><put/></property>
+  <method name="Quit"/>
+</public>
+<script language="JScript"><![CDATA[
+// 模拟 Office 的 COM 接口。行为由环境变量 UC_FAKE_MODE 决定，每一步都写进 UC_FAKE_LOG。
+var env = new ActiveXObject("WScript.Shell").Environment("PROCESS");
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var mode = env("UC_FAKE_MODE"), state = {AutomationSecurity: 1, DisplayAlerts: -1, EnableEvents: true, AskToUpdateLinks: true, Visible: false};
+function log(s) { var f = fso.OpenTextFile(env("UC_FAKE_LOG"), 8, true, -1); f.WriteLine(s); f.Close(); }
+function write(path, code) {
+  var f = fso.CreateTextFile(path, true, false), ext = path.split(".").pop();
+  if (mode != "garbage") f.Write(ext == "pdf" ? "%PDF-1.4 fake" : "PK fake");
+  else f.Write("oops");
+  f.Close();
+}
+function hang() { var t = new Date().getTime() + 60000; while (new Date().getTime() < t) {} }
+function Doc(group) {
+  var me = this;
+  if (mode != "wps") {
+    this.ExportAsFixedFormat = function (a, b) { var path = typeof a == "string" ? a : b; log("Export"); write(path); };
+    this.SaveAs2 = function (path, code) { log("SaveAs2 " + code); write(path); };
+  }
+  this.SaveAs = function (path, code) { log("SaveAs " + code); if (mode == "nosave") throw new Error(1, "save failed"); write(path); };
+  this.Close = function (save) { log("Close " + save); group.Count--; };
+}
+function Group(name) {
+  this.Count = mode == "userdoc" ? 1 : 0;
+  this.Open = function (path, second, readonly) {
+    log(name + ".Open readonly=" + (name == "Presentations" ? second : readonly) + " security=" + state.AutomationSecurity + " alerts=" + state.DisplayAlerts);
+    if (mode == "hang") hang();
+    if (mode == "password") throw new Error(5408, "The password is incorrect.");
+    if (mode == "openfail") throw new Error(1, "cannot open");
+    this.Count++;
+    return new Doc(this);
+  };
+}
+var docs = new Group("Documents"), books = new Group("Workbooks"), shows = new Group("Presentations");
+function get_Documents() { return docs; }
+function get_Workbooks() { return books; }
+function get_Presentations() { return shows; }
+function get_AutomationSecurity() { if (mode == "nosecurity") throw new Error(1, "unsupported"); return state.AutomationSecurity; }
+function put_AutomationSecurity(v) { log("AutomationSecurity=" + v); state.AutomationSecurity = v; }
+function get_DisplayAlerts() { return state.DisplayAlerts; }
+function put_DisplayAlerts(v) { log("DisplayAlerts=" + v); state.DisplayAlerts = v; }
+function get_EnableEvents() { return state.EnableEvents; }
+function put_EnableEvents(v) { state.EnableEvents = v; }
+function get_AskToUpdateLinks() { return state.AskToUpdateLinks; }
+function put_AskToUpdateLinks(v) { state.AskToUpdateLinks = v; }
+function get_Visible() { return state.Visible; }
+function put_Visible(v) { log("Visible=" + v); state.Visible = v; }
+function Quit() { log("Quit"); }
+]]></script>
+</component>

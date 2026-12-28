@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .. import tools
 from ..formats import canon
-from . import ConvertError, Ctx, read_text
+from .. import native
+from . import ConvertError, Ctx, NeedTool, read_text
 
 _office_lock = threading.Lock()  # LibreOffice 同一时间只能跑一个
 
@@ -116,6 +117,14 @@ def office(ctx: Ctx, src: Path, target: str, outdir: Path | None = None, infilte
     safe = ctx.work / "office" / f"input{src.suffix.lower()}"
     safe.parent.mkdir(exist_ok=True)
     shutil.copyfile(src, safe)
+    final = outdir / f"{ctx.stem}.{target}"
+    tried = _native(ctx, safe, target, final)
+    if ctx.via:
+        return final
+    if not tools.find("libreoffice"):
+        raise NeedTool(f"{'、'.join(tried)} 没能转换这个文件，需要改用 LibreOffice。" if tried else "需要 LibreOffice。", ["libreoffice"])
+    if tried:
+        ctx.via = "LibreOffice"
     profile = (ctx.work / "lo").resolve().as_uri()
     cmd = [tools.find("libreoffice"), f"-env:UserInstallation={profile}", "--headless", "--norestore", "--nologo",
            "--nolockcheck", "--nodefault"]
@@ -131,9 +140,31 @@ def office(ctx: Ctx, src: Path, target: str, outdir: Path | None = None, infilte
     made = safe.parent / "out" / f"input.{target}"
     if not made.is_file():
         raise ConvertError("LibreOffice 无法转换这个文件，可能已损坏或设有密码。" + (f"\n{log[-200:]}" if log else ""))
-    final = outdir / f"{ctx.stem}.{target}"
     shutil.move(made, final)
     return final
+
+
+def _native(ctx: Ctx, src: Path, target: str, final: Path) -> list[str]:
+    """先用已装的 Microsoft Office 或 WPS。成功时设置 ctx.via，否则返回试过的程序名。"""
+    tried = []
+    if ctx.opts.get("skip_native"):
+        return tried
+    for p in native.plan(src.suffix[1:], target):
+        if p["vendor"] == "wps" and tools.find("libreoffice"):
+            continue  # 已经有 LibreOffice 时，它比 WPS 可靠
+        made = src.parent / f"native.{target}"
+        try:
+            native.convert(ctx, p, src, target, made)
+        except native.Failed:
+            tried.append(native.NAMES[p["vendor"]])
+            continue
+        if target == "txt":  # Word 写出的是 UTF-16
+            final.write_text(read_text(made), encoding="utf-8")
+        else:
+            shutil.move(made, final)
+        ctx.via = native.NAMES[p["vendor"]]
+        break
+    return tried
 
 
 def _check_office_file(src: Path) -> None:
