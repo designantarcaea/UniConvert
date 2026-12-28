@@ -5,7 +5,7 @@ import io
 from PIL import Image, ImageCms, ImageOps, ImageSequence
 import pillow_heif
 
-from . import ConvertError, Ctx, color
+from . import ConvertError, Ctx, color, fx
 
 pillow_heif.register_heif_opener()
 Image.MAX_IMAGE_PIXELS = 400_000_000  # 防止恶意图片耗尽内存
@@ -74,7 +74,7 @@ def _resize(im: Image.Image, ctx: Ctx) -> Image.Image:
 
 
 def _prepare(im: Image.Image, ctx: Ctx, target: str) -> Image.Image:
-    im = color.apply_image(_resize(im, ctx), ctx.opts.get("tone"))
+    im = fx.apply_image(_resize(im, ctx), ctx.opts)
     if target in NO_ALPHA:
         return flatten(im, ctx.opts.get("background") or "#ffffff")
     if target in ("webp", "avif", "heic", "ico", "icns", "tga", "jp2") and im.mode not in ("RGB", "RGBA", "L"):
@@ -131,9 +131,11 @@ def convert(ctx: Ctx) -> list:
         except (ValueError, TypeError, KeyError, OSError):
             pass
 
-    if color.matrix(ctx.opts.get("tone")):
+    if color.matrix(ctx.opts.get("tone")) or fx.active(ctx.opts):
+        if im.mode in ("P", "PA"):
+            im = im.convert("RGBA" if im.mode == "PA" or "transparency" in im.info else "RGB")
         im = to_srgb(im)
-        if "icc_profile" not in im.info:
+        if im.mode not in ("RGB", "RGBA") or "icc_profile" not in im.info:  # 灰度等图片会变成 RGB，原来的色彩描述不再适用
             extra.pop("icc_profile", None)
 
     if target in ("ico", "icns"):

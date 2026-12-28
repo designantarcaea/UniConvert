@@ -13,7 +13,7 @@ import webbrowser
 from pathlib import Path
 
 from . import VERSION, formats, i18n, native, settings, shell, tools, update
-from .engines import ConvertError, color
+from .engines import ConvertError, color, fx
 from .jobs import Manager, friendly
 from .preview import Previews
 from .watch import Watcher
@@ -80,7 +80,7 @@ class Api:
     @public
     def boot(self):
         return {"settings": settings.load(), "lang": self._lang, "sessions": self._jobs.snapshot(), "tools": tools.info(),
-                "office": native.names(), "effects": color.EFFECTS,
+                "office": native.names(), "effects": color.EFFECTS, "fx": fx.SCALE,
                 "groups": formats.GROUPS, "watchTargets": sorted({t for ts in formats.TARGETS.values() for t in ts}),
                 "targets": {e: formats.targets_for(e) for e in formats.CATEGORY},
                 "categoryNames": formats.CATEGORY_NAMES, "version": VERSION, "tw": i18n.table()}

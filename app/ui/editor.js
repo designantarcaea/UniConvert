@@ -1,7 +1,7 @@
 "use strict";
 /* 视频编辑器：预览 + 时间条，以及合并多个视频。依赖 app.js 里的工具函数。 */
 
-const EDIT_KEYS = ["start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone"];
+const EDIT_KEYS = ["start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone", "fx"];
 const editors = new Map(); // 预览编号 → 处理预览事件的函数
 const isVideo = path => { const t = B.targets[extOf(path)] || []; return t.includes("mp4") && t.includes("mp3"); };
 const isSubtitle = path => (B.targets[extOf(path)] || []).some(t => t === "srt" || t === "vtt");
@@ -107,19 +107,6 @@ function toneControls(state, thumb, changed) {
   draw();
   return { parts: [grid, sliders], refresh: () => { draw(); reset.forEach(f => f()); } };
 }
-/** 图片「调整参数」窗口里的颜色部分，带预览。 */
-function imageTone(path, state) {
-  const view = h("img", { alt: "" }), box = h("div", { class: "tone-image" }, h("div", { class: "tone-view" }, view));
-  const paint = () => { view.style.filter = toneFilter("tone-image", state.tone); };
-  quiet(call("image_preview", path).then(src => {
-    view.src = src;
-    const c = toneControls(state, () => src, paint);
-    box.append(h("div", { class: "ed-panel" }, c.parts[0], h("div", { class: "tone-row" }, c.parts[1])));
-    paint();
-  }));
-  return box;
-}
-
 // ---------- 字幕排版：与导出时的计算一致（见 media.py 的 burn_filter） ----------
 const SUB = {
   size: { s: 0.05, m: 0.065, l: 0.09 }, color: { white: "#fff", yellow: "#ffe100" }, font: '"Microsoft YaHei"',
@@ -179,7 +166,7 @@ async function openEditor({ path, edit, target, targets, done }) {
   const E = {
     start: clamp(seconds(edit.start) ?? 0, 0, D - GAP), end: clamp(seconds(edit.end) ?? D, GAP, D), rotate: edit.rotate || 0,
     fh: !!edit.flip_h, fv: !!edit.flip_v, crop: edit.crop ? [...edit.crop] : null, ratio: edit.crop ? "free" : "",
-    speed: edit.speed || 1, volume: edit.mute ? 0 : edit.volume || 100, music: edit.music ? { ...edit.music } : null, tone: { ...edit.tone },
+    speed: edit.speed || 1, volume: edit.mute ? 0 : edit.volume || 100, music: edit.music ? { ...edit.music } : null, tone: { ...edit.tone }, fx: fxCopy(edit.fx),
     cues: (edit.subs?.cues || []).map(([a, b, t]) => ({ a, b, t })), size: edit.subs?.size || "m", place: edit.subs?.place || "bottom", color: edit.subs?.color || "white",
   };
   let at = E.start, playing = false, video = null, closed = false;
@@ -188,7 +175,8 @@ async function openEditor({ path, edit, target, targets, done }) {
   const still = h("img", { class: "ed-media", alt: "" }), frame = h("div", { class: "ed-frame" }, still), note = h("div", { class: "ed-note", hidden: true });
   const cropBox = h("div", { class: "ed-crop" }, ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map(k => h("i", { "data-h": k })));
   const words = h("div", { class: "ed-words" });
-  frame.append(words, cropBox);
+  const canvas = h("canvas", { class: "fx-canvas", hidden: true }), layer = h("div", { class: "fx-layer" });
+  frame.append(canvas, words, cropBox, layer);
   const stage = h("div", { class: "ed-stage" }, frame, note);
   const turned = () => E.rotate % 180 !== 0;
   const shown = () => (turned() ? [info.height, info.width] : [info.width, info.height]);
@@ -216,8 +204,15 @@ async function openEditor({ path, edit, target, targets, done }) {
       Object.assign(cropBox.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${cw * 100}%`, height: `${ch * 100}%` });
     }
     const [, , ow, oh] = pixels();
+    effects.place(); paint();
     drawWords();
     result.textContent = `${ow} × ${oh} · ${clock((E.end - E.start) / E.speed)}`;
+  }
+
+  function paint() {
+    const [w, ht] = shown();
+    fxPaint(canvas, video || still, { width: frame.clientWidth, height: frame.clientHeight, real: [Math.floor(w / 2) * 2, Math.floor(ht / 2) * 2], rotate: E.rotate, fh: E.fh, fv: E.fv,
+      crop: E.crop, cropReal: pixels().slice(2), tone: toneFilter("tone-video", E.tone), fx: E.fx });
   }
 
   // ----- 画面上的字幕 -----
@@ -243,7 +238,7 @@ async function openEditor({ path, edit, target, targets, done }) {
     while (asked != null && !closed && !video) {
       const want = asked;
       asked = null;
-      try { still.src = await call("video_frame", info.id, want); } catch { break; }
+      try { still.src = await call("video_frame", info.id, want); await still.decode(); paint(); } catch { break; }
     }
     asking = false;
   }
@@ -253,8 +248,10 @@ async function openEditor({ path, edit, target, targets, done }) {
       if (closed) return;
       if (!v.videoWidth) return fallback();
       video = v;
-      frame.insertBefore(v, words);
+      frame.insertBefore(v, canvas);
       still.remove();
+      const eachFrame = () => { if (!closed) { paint(); v.requestVideoFrameCallback(eachFrame); } }; // 播放和拖动时，画面每次更新都重画效果
+      v.requestVideoFrameCallback(eachFrame);
       note.hidden = true;
       playBtn.disabled = false;
       sound(); seek(at); layout();
@@ -324,20 +321,6 @@ async function openEditor({ path, edit, target, targets, done }) {
   }
   function setStart(t) { E.start = clamp(t, 0, E.end - GAP); drawRange(); }
   function setEnd(t) { E.end = clamp(t, E.start + GAP, D); drawRange(); }
-  /** 按住拖动，松开结束。move 收到的是相对元素左上角的位置。 */
-  function drag(el, box, move) {
-    el.addEventListener("pointerdown", e => {
-      if (e.button) return;
-      e.preventDefault(); e.stopPropagation();
-      el.setPointerCapture(e.pointerId);
-      const go = ev => { const r = box.getBoundingClientRect(); move((ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height, ev, e); };
-      const end = () => { el.removeEventListener("pointermove", go); move(null); };
-      el.addEventListener("pointermove", go);
-      el.addEventListener("pointerup", end, { once: true });
-      el.addEventListener("pointercancel", end, { once: true });
-      go(e);
-    });
-  }
   drag(track, track, x => { if (x != null) { play(false); seek(x * D); } });
   drag(hs, track, x => { if (x != null) { play(false); setStart(x * D); seek(E.start); } });
   drag(he, track, x => { if (x != null) { play(false); setEnd(x * D); seek(E.end); } });
@@ -452,13 +435,15 @@ async function openEditor({ path, edit, target, targets, done }) {
   function rotate(cw) {
     E.rotate = (E.rotate + (cw ? 90 : 270)) % 360;
     [E.fh, E.fv] = [E.fv, E.fh];
-    if (E.crop) { const [x, y, w, ht] = E.crop; E.crop = cw ? [1 - y - ht, x, ht, w] : [y, 1 - x - w, ht, w]; }
+    if (E.crop) E.crop = turnBox(E.crop, cw);
+    for (const a of E.fx.areas) a.box = turnBox(a.box, cw);
     if (E.ratio.includes(":")) { E.ratio = E.ratio.split(":").reverse().join(":"); ratioSel.value = E.ratio; }
     layout();
   }
   function flip(axis) {
     E[axis] = !E[axis];
-    if (E.crop) { const [x, y, w, ht] = E.crop; E.crop = axis === "fh" ? [1 - x - w, y, w, ht] : [x, 1 - y - ht, w, ht]; }
+    if (E.crop) E.crop = flipBox(E.crop, axis);
+    for (const a of E.fx.areas) a.box = flipBox(a.box, axis);
     layout();
   }
 
@@ -478,19 +463,22 @@ async function openEditor({ path, edit, target, targets, done }) {
   const drawSong = light => { if (light !== true) { fill(songBox, musicControls(E, drawSong)); loadSong(); if (playing) play(false); } else syncSong(); };
   let sample = "";
   const colors = toneControls(E, () => sample, layout);
+  const effects = fxControls(E, layer, paint, { room: () => E.crop || [0, 0, 1, 1], video: true });
   const panels = {
     look: h("div", { class: "ed-panel" }, tool("方向", iconBtn("ccw", "向左转 90°", () => rotate(false)), iconBtn("cw", "向右转 90°", () => rotate(true)),
       iconBtn("fliph", "左右翻转", () => flip("fh")), iconBtn("flipv", "上下翻转", () => flip("fv"))),
     tool("裁切画面", ratioSel), tool("速度", speedSel), tool("音量", vol, volText)),
     tone: h("div", { class: "ed-panel" }, colors.parts),
+    fx: h("div", { class: "ed-panel" }, effects.sliders, effects.cover),
     subs: h("div", { class: "ed-panel" }, h("div", { class: "ed-ctl" }, btn("添加", addCue, "", "plus"), btn("导入", () => quiet(importCues()))),
       h("div", { class: "ed-ctl" }, pick3(SUB.sizes, "size", "字幕大小"), pick3(SUB.places, "place", "字幕位置"), pick3(SUB.colors, "color", "字幕颜色")), subEmpty, cueList),
     ...(targets ? { music: songBox } : {}),
   };
   const tabs = h("div", { class: "seg ed-tabs" }), panelBox = h("div", { class: "ed-body" });
   function show(key) {
-    fill(tabs, [["look", "画面"], ["tone", "颜色"], ["subs", "字幕"], ["music", "配乐"]].filter(([k]) => panels[k]).map(([k, t]) => h("button", { "aria-pressed": String(k === key), onclick: () => show(k) }, T(t))));
+    fill(tabs, [["look", "画面"], ["tone", "颜色"], ["fx", "效果"], ["subs", "字幕"], ["music", "配乐"]].filter(([k]) => panels[k]).map(([k, t]) => h("button", { "aria-pressed": String(k === key), onclick: () => show(k) }, T(t))));
     panelBox.replaceChildren(panels[key]);
+    frame.classList.toggle("fx-on", key === "fx"); // 只在这一页显示遮挡框，避免和裁切框互相妨碍
   }
   function collect() {
     const [w, ht] = shown(), [x, y, cw, ch] = pixels(), part = (v, all) => Math.round(v / all * 1e7) / 1e7;
@@ -499,14 +487,14 @@ async function openEditor({ path, edit, target, targets, done }) {
       flip_h: E.fh || null, flip_v: E.fv || null, crop: E.crop && (cw < w - 1 || ch < ht - 1) ? [part(x, w), part(y, ht), part(cw, w), part(ch, ht)] : null,
       speed: E.speed !== 1 ? E.speed : null, mute: info.sound && E.volume === 0 ? true : null, volume: info.sound && E.volume && E.volume !== 100 ? E.volume : null,
       subs: E.cues.some(c => c.t.trim()) ? { size: E.size, place: E.place, color: E.color, cues: E.cues.filter(c => c.t.trim()).map(c => [+c.a.toFixed(3), +c.b.toFixed(3), c.t.trim(), wrapped(c)]) } : null,
-      music: musicOption(E.music), tone: toneOption(E.tone),
+      music: musicOption(E.music), tone: toneOption(E.tone), fx: fxOption(E.fx),
     };
   }
   const finish = go => quiet(Promise.resolve(done(collect(), target, go)).then(() => { d.guard = null; d.close(); }));
   function reset() {
     Object.assign(E, { start: 0, end: D, rotate: 0, fh: false, fv: false, crop: null, ratio: "", speed: 1, volume: 100, music: null, cues: [] });
     for (const k of Object.keys(E.tone)) delete E.tone[k]; // 滑块和按钮还引用着这个对象
-    colors.refresh();
+    colors.refresh(); effects.clear();
     ratioSel.value = ""; speedSel.value = 1; vol.value = 100; volText.textContent = "100%";
     sound(); drawRange(); drawLane(); drawCues(); drawSong(); seek(0);
   }

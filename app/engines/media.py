@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import tools
-from . import ConvertError, Ctx, color
+from . import ConvertError, Ctx, color, fx
 
 X264 = ["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p"]
 AUDIO_CODEC = {
@@ -17,7 +17,7 @@ LOSSLESS_AUDIO = {"wav", "flac", "aiff"}
 CRF = {"high": 18, "medium": 23, "small": 28}
 VP9 = {"high": 24, "medium": 32, "small": 38}
 MPEG_Q = {"high": 2, "medium": 4, "small": 8}
-EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone")
+EDIT_KEYS = ("rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone", "fx")
 H264_FAMILY = {"mp4", "m4v", "mov", "mkv", "flv", "ts"}
 
 
@@ -67,8 +67,7 @@ def convert(ctx: Ctx) -> list:
     t, o = ctx.target, ctx.opts
     clip, span = trim(o, info["duration"])
     clip += ["-i", ctx.src]
-    edits = edit_filters(o, info)
-    edits.video += color.video_filters(ctx.work, "tone.cube", o.get("tone"), info["video"])
+    edits = edit_filters(o, info, ctx.work)
     span /= edits.speed
 
     if t in AUDIO_CODEC:
@@ -85,7 +84,7 @@ def convert(ctx: Ctx) -> list:
 # ---------- 编辑 ----------
 @dataclass
 class Edits:
-    video: list  # 画面的旋转、翻转、裁切
+    video: list  # 画面的旋转、翻转、裁切、颜色和效果
     timing: list  # 变速，必须放在字幕之后
     audio: list  # 声音滤镜
     speed: float
@@ -122,10 +121,14 @@ def display_size(video: dict | None) -> tuple[int, int]:
     return (h, w) if round(abs(float(turn))) % 180 == 90 else (w, h)
 
 
-def edit_filters(o: dict, info: dict) -> Edits:
-    """顺序与编辑界面一致：先旋转，再翻转，然后在转好的画面上裁切，最后变速。"""
+def edit_filters(o: dict, info: dict, work: Path, tag: str = "") -> Edits:
+    """顺序与编辑界面一致：先旋转，再翻转，遮挡部分画面，然后裁切、加效果，最后变速。tag 用来区分合并时的各段。"""
     video, timing, audio = [], [], []
     w, h = display_size(info["video"])
+    effects = bool(info["video"]) and fx.active(o)
+    if effects:  # 效果需要知道准确的像素大小，所以先统一成偶数、方形像素
+        w, h = max(16, w // 2 * 2), max(16, h // 2 * 2)
+        video.append(f"scale={w}:{h}:flags=lanczos,setsar=1")
     rotate = int(_number(o, "rotate", 0, 0, 270))
     if rotate not in (0, 90, 180, 270):
         raise ConvertError("编辑参数无效。")
@@ -134,6 +137,10 @@ def edit_filters(o: dict, info: dict) -> Edits:
         if rotate != 180:
             w, h = h, w
     video += ["hflip"] * bool(o.get("flip_h")) + ["vflip"] * bool(o.get("flip_v"))
+    recolor = effects or color.matrix(o.get("tone")) is not None
+    if recolor:
+        video += color.to_rgb(info["video"])
+        video += fx.area_filters(o, w, h, tag)
     if o.get("crop"):
         try:
             x, y, cw, ch = (float(v) for v in o["crop"])
@@ -144,7 +151,10 @@ def edit_filters(o: dict, info: dict) -> Edits:
         part = lambda side, v: f"'clip(round({side}*{v:.7f}/2)*2,16,trunc({side}/2)*2)'"  # 取整方式与编辑界面一致
         video.append(f"crop=w={part('iw', cw)}:h={part('ih', ch)}"
                      f":x='min(round(iw*{x:.7f}/2)*2,iw-ow)':y='min(round(ih*{y:.7f}/2)*2,ih-oh)'")
-        w, h = round(w * cw / 2) * 2, round(h * ch / 2) * 2
+        w, h = max(16, round(w * cw / 2) * 2), max(16, round(h * ch / 2) * 2)
+    if recolor:
+        video += [*fx.picture_filters(o, w, h), *fx.sharpen_filters(o, w, h, tag), *color.video_filters(work, f"tone{tag}.cube", o.get("tone")),
+                  *fx.vignette_filters(work, o, w, h, tag), *color.to_yuv(info["video"])]
     speed = _number(o, "speed", 1, 0.1, 10)
     if speed != 1:
         timing += [f"setpts=(PTS-STARTPTS)/{speed:g}", f"fps={min(frame_rate(info['video']), 60):.3f}"]
@@ -253,8 +263,7 @@ def merge(ctx: Ctx, sources: list) -> list:
         if not info["video"] or not info["duration"]:
             raise ConvertError(f"第 {n + 1} 个文件里没有画面，或已损坏。")
         clip, span = trim(o, info["duration"])
-        e = edit_filters(o, info)
-        e.video += color.video_filters(ctx.work, f"tone{n}.cube", o.get("tone"), info["video"])
+        e = edit_filters(o, info, ctx.work, str(n))
         subs = burn_filter(ctx, o, e.size, f"subs{n}.ass")
         e.timing = subs + e.timing if subs else e.timing
         parts.append((info, o, [*clip, "-i", src], span / e.speed, e))

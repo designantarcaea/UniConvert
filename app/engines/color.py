@@ -72,14 +72,27 @@ def write_cube(path, m: list, size: int = 33) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
-def video_filters(work, name: str, tone: dict | None, video: dict | None) -> list:
+def _space(video: dict | None) -> str:
+    """没有标明色彩标准的视频，按浏览器的规则处理：720 线以上是 BT.709，否则是 BT.601。"""
+    known = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020", "bt2020c": "bt2020"}
+    return known.get(str((video or {}).get("color_space")), "bt709" if int((video or {}).get("height") or 0) >= 720 else "bt601")
+
+
+FLAGS = "flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp"
+
+
+def to_rgb(video: dict | None) -> list:
+    return [f"scale=in_color_matrix={_space(video)}:{FLAGS}", "format=gbrp"]
+
+
+def to_yuv(video: dict | None) -> list:
+    return [f"scale=out_color_matrix={_space(video)}:out_range=tv:{FLAGS}", "format=yuv420p"]
+
+
+def video_filters(work, name: str, tone: dict | None) -> list:
+    """画面必须已经是 RGB。"""
     m = matrix(tone)
     if m is None:
         return []
     write_cube(work / name, m)
-    # 没有标明色彩标准的视频，按浏览器的规则处理：720 线以上是 BT.709，否则是 BT.601
-    known = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020", "bt2020c": "bt2020"}
-    space = known.get(str((video or {}).get("color_space")), "bt709" if int((video or {}).get("height") or 0) >= 720 else "bt601")
-    flags = "flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp"
-    return [f"scale=in_color_matrix={space}:{flags}", "format=gbrp", f"lut3d=file={name}:interp=tetrahedral",
-            f"scale=out_color_matrix={space}:out_range=tv:{flags}", "format=yuv420p"]
+    return [f"lut3d=file={name}:interp=tetrahedral"]

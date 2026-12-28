@@ -364,7 +364,7 @@ function fieldsFor(it) {
   const height = sel("height", "画面高度", [["", "保持原样"], ...[2160, 1440, 1080, 720, 480, 360, 240].map(n => [n, n + "p"])], "只会缩小，不会放大");
   const fps = sel("fps", "帧率", [["", "保持原样"], ...[60, 30, 25, 24, 15, 10].map(n => [n, n + " fps"])]);
   const mb = (hint = "填写后会自动调整画质") => ["target_mb", "目标大小（MB）", hint, "number", 0.01];
-  if (c === "image" && t !== "txt") f.push(["tone", "颜色效果", "", "tone"]); // 放在最前面，打开就能看到
+  if (c === "image" && t !== "txt") f.push(["tone", "颜色和效果", "", "tone"]); // 放在最前面，打开就能看到
   if (c === "image" && !["mp4", "webm", "txt"].includes(t)) {
     if (["jpg", "webp", "avif", "heic"].includes(t)) f.push(["quality", "图片质量", "数字越大越清晰，文件也越大", "range", [1, 100, 88]], mb());
     if (raster.includes(t)) f.push(["max_side", "最长边（像素）", "超过时等比缩小", "number", 1]);
@@ -395,8 +395,8 @@ function optionsDialog(it) {
     const v = it.opts[key];
     let el, extraEl = null;
     if (type === "tone") {
-      const state = { tone: { ...v } }, box = imageTone(it.src, state);
-      inputs[key] = [state, type];
+      const state = { tone: { ...v }, fx: fxCopy(it.opts.fx) }, box = imageLook(it.src, state);
+      inputs.tone = [state, "tone"]; inputs.fx = [state, "fx"];
       return box;
     }
     if (type === "select") el = choice(extra, v ?? "", () => {}, label);
@@ -415,6 +415,7 @@ function optionsDialog(it) {
     const o = {};
     for (const [k, [el, type]] of Object.entries(inputs)) {
       if (type === "tone") { const t = toneOption(el.tone); if (t) o[k] = t; }
+      else if (type === "fx") { const t = fxOption(el.fx); if (t) o[k] = t; }
       else if (type === "check") { if (el.checked) o[k] = true; }
       else if (type === "range") { if (el.value !== el.dataset.default) o[k] = +el.value; }
       else if (type === "color") { if (el.value !== "#ffffff") o[k] = el.value; }

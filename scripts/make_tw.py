@@ -20,7 +20,7 @@ WORDS = {
     "照片信息": "照片資訊", "信息": "資訊", "页码": "頁碼", "单页": "單頁", "里": "裡", "解析": "解析", "参数": "參數", "卸载": "解除安裝", "视频编辑": "影片編輯", "编辑视频": "編輯影片", "导出": "匯出", "音量": "音量", "横屏": "橫向", "竖屏": "直向", "画面大小": "畫面大小",
 }
 runs, chars = set(), set()
-for f in [*ROOT.glob("app/**/*.py"), ROOT / "app/ui/app.js", ROOT / "app/ui/editor.js"]:
+for f in [*ROOT.glob("app/**/*.py"), ROOT / "app/ui/app.js", ROOT / "app/ui/editor.js", ROOT / "app/ui/fx.js"]:
     text = f.read_text(encoding="utf-8")
     text = re.sub(r'(?m)^\s*(#|//|/?\*).*$|\s#\s[^"\n]*$|\s//\s.*$|"""[\s\S]*?"""', "", text)
     for r in RUN.findall(text):

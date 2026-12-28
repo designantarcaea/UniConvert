@@ -22,9 +22,9 @@ ACTIVE = ("queued", "running", "need_tool")
 OPTION_KEYS = {
     "quality", "max_side", "target_mb", "background", "strip_metadata", "start", "end", "height", "fps", "mute",
     "audio_kbps", "sample_rate", "mono", "dpi", "pages", "ocr", "ocr_language", "mode", "every",
-    "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone",
+    "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "music", "tone", "fx",
 }
-CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "tone"}
+CLIP_KEYS = {"start", "end", "mute", "rotate", "flip_h", "flip_v", "crop", "speed", "volume", "subs", "tone", "fx"}
 
 
 def new_id() -> str:
